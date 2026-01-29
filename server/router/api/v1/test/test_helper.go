@@ -6,7 +6,6 @@ import (
 
 	"github.com/usememos/memos/internal/profile"
 	"github.com/usememos/memos/plugin/markdown"
-	"github.com/usememos/memos/server/auth"
 	apiv1 "github.com/usememos/memos/server/router/api/v1"
 	"github.com/usememos/memos/store"
 	teststore "github.com/usememos/memos/store/test"
@@ -29,7 +28,7 @@ func NewTestService(t *testing.T) *TestService {
 
 	// Create a test profile
 	testProfile := &profile.Profile{
-		Demo:        true,
+		Mode:        "dev",
 		Version:     "test-1.0.0",
 		InstanceURL: "http://localhost:8080",
 		Driver:      "sqlite",
@@ -48,9 +47,6 @@ func NewTestService(t *testing.T) *TestService {
 		MarkdownService: markdownService,
 	}
 
-	// Clear any cached state from previous tests
-	service.ClearInstanceOwnerCache()
-
 	return &TestService{
 		Service: service,
 		Store:   testStore,
@@ -61,15 +57,15 @@ func NewTestService(t *testing.T) *TestService {
 
 // Cleanup clears caches and closes resources after test.
 func (ts *TestService) Cleanup() {
-	ts.Service.ClearInstanceOwnerCache()
 	ts.Store.Close()
+	// Note: Owner cache is package-level in parent package, cannot clear from test package
 }
 
-// CreateHostUser creates an admin user for testing.
+// CreateHostUser creates a host user for testing.
 func (ts *TestService) CreateHostUser(ctx context.Context, username string) (*store.User, error) {
 	return ts.Store.CreateUser(ctx, &store.User{
 		Username: username,
-		Role:     store.RoleAdmin,
+		Role:     store.RoleHost,
 		Email:    username + "@example.com",
 	})
 }
@@ -85,6 +81,6 @@ func (ts *TestService) CreateRegularUser(ctx context.Context, username string) (
 
 // CreateUserContext creates a context with the given user's ID for authentication.
 func (*TestService) CreateUserContext(ctx context.Context, userID int32) context.Context {
-	// Use the context key from the auth package
-	return context.WithValue(ctx, auth.UserIDContextKey, userID)
+	// Use the real context key from the parent package
+	return context.WithValue(ctx, apiv1.UserIDContextKey, userID)
 }

@@ -1,38 +1,36 @@
-import { create } from "@bufbuild/protobuf";
 import { isEqual } from "lodash-es";
+import { observer } from "mobx-react-lite";
 import { useEffect, useState } from "react";
 import { toast } from "react-hot-toast";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { identityProviderServiceClient } from "@/connect";
-import { useInstance } from "@/contexts/InstanceContext";
+import { identityProviderServiceClient } from "@/grpcweb";
 import useDialog from "@/hooks/useDialog";
-import { handleError } from "@/lib/error";
-import { IdentityProvider } from "@/types/proto/api/v1/idp_service_pb";
-import {
-  InstanceSetting_GeneralSetting,
-  InstanceSetting_GeneralSettingSchema,
-  InstanceSetting_Key,
-  InstanceSettingSchema,
-} from "@/types/proto/api/v1/instance_service_pb";
+import { instanceStore } from "@/store";
+import { instanceSettingNamePrefix } from "@/store/common";
+import { IdentityProvider } from "@/types/proto/api/v1/idp_service";
+import { InstanceSetting_GeneralSetting, InstanceSetting_Key } from "@/types/proto/api/v1/instance_service";
 import { useTranslate } from "@/utils/i18n";
+import ThemeSelect from "../ThemeSelect";
 import UpdateCustomizedProfileDialog from "../UpdateCustomizedProfileDialog";
 import SettingGroup from "./SettingGroup";
 import SettingRow from "./SettingRow";
 import SettingSection from "./SettingSection";
 
-const InstanceSection = () => {
+const InstanceSection = observer(() => {
   const t = useTranslate();
   const customizeDialog = useDialog();
-  const { generalSetting: originalSetting, profile, updateSetting, fetchSetting } = useInstance();
+  const originalSetting = InstanceSetting_GeneralSetting.fromPartial(
+    instanceStore.getInstanceSettingByKey(InstanceSetting_Key.GENERAL)?.generalSetting || {},
+  );
   const [instanceGeneralSetting, setInstanceGeneralSetting] = useState<InstanceSetting_GeneralSetting>(originalSetting);
   const [identityProviderList, setIdentityProviderList] = useState<IdentityProvider[]>([]);
 
   useEffect(() => {
     setInstanceGeneralSetting({ ...instanceGeneralSetting, customProfile: originalSetting.customProfile });
-  }, [originalSetting]);
+  }, [instanceStore.getInstanceSettingByKey(InstanceSetting_Key.GENERAL)]);
 
   const handleUpdateCustomizedProfileButtonClick = () => {
     customizeDialog.open();
@@ -40,7 +38,7 @@ const InstanceSection = () => {
 
   const updatePartialSetting = (partial: Partial<InstanceSetting_GeneralSetting>) => {
     setInstanceGeneralSetting(
-      create(InstanceSetting_GeneralSettingSchema, {
+      InstanceSetting_GeneralSetting.fromPartial({
         ...instanceGeneralSetting,
         ...partial,
       }),
@@ -49,20 +47,13 @@ const InstanceSection = () => {
 
   const handleSaveGeneralSetting = async () => {
     try {
-      await updateSetting(
-        create(InstanceSettingSchema, {
-          name: `instance/settings/${InstanceSetting_Key[InstanceSetting_Key.GENERAL]}`,
-          value: {
-            case: "generalSetting",
-            value: instanceGeneralSetting,
-          },
-        }),
-      );
-      await fetchSetting(InstanceSetting_Key.GENERAL);
-    } catch (error: unknown) {
-      await handleError(error, toast.error, {
-        context: "Update general settings",
+      await instanceStore.upsertInstanceSetting({
+        name: `${instanceSettingNamePrefix}${InstanceSetting_Key.GENERAL}`,
+        generalSetting: instanceGeneralSetting,
       });
+    } catch (error: any) {
+      toast.error(error.details);
+      console.error(error);
       return;
     }
     toast.success(t("message.update-succeed"));
@@ -88,6 +79,14 @@ const InstanceSection = () => {
       </SettingGroup>
 
       <SettingGroup title={t("setting.system-section.title")} showSeparator>
+        <SettingRow label="Theme">
+          <ThemeSelect
+            value={instanceGeneralSetting.theme || "default"}
+            onValueChange={(value: string) => updatePartialSetting({ theme: value })}
+            className="min-w-fit"
+          />
+        </SettingRow>
+
         <SettingRow label={t("setting.system-section.additional-style")} vertical>
           <Textarea
             className="font-mono w-full"
@@ -109,10 +108,10 @@ const InstanceSection = () => {
         </SettingRow>
       </SettingGroup>
 
-      <SettingGroup>
+      <SettingGroup title={t("setting.instance-section.disallow-user-registration")} showSeparator>
         <SettingRow label={t("setting.instance-section.disallow-user-registration")}>
           <Switch
-            disabled={profile.demo}
+            disabled={instanceStore.state.profile.mode === "demo"}
             checked={instanceGeneralSetting.disallowUserRegistration}
             onCheckedChange={(checked) => updatePartialSetting({ disallowUserRegistration: checked })}
           />
@@ -120,7 +119,10 @@ const InstanceSection = () => {
 
         <SettingRow label={t("setting.instance-section.disallow-password-auth")}>
           <Switch
-            disabled={profile.demo || (identityProviderList.length === 0 && !instanceGeneralSetting.disallowPasswordAuth)}
+            disabled={
+              instanceStore.state.profile.mode === "demo" ||
+              (identityProviderList.length === 0 && !instanceGeneralSetting.disallowPasswordAuth)
+            }
             checked={instanceGeneralSetting.disallowPasswordAuth}
             onCheckedChange={(checked) => updatePartialSetting({ disallowPasswordAuth: checked })}
           />
@@ -175,6 +177,6 @@ const InstanceSection = () => {
       />
     </SettingSection>
   );
-};
+});
 
 export default InstanceSection;

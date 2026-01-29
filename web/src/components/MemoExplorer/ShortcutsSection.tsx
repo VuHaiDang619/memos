@@ -1,13 +1,15 @@
 import { Edit3Icon, MoreVerticalIcon, PlusIcon, TrashIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { observer } from "mobx-react-lite";
+import { useState } from "react";
 import toast from "react-hot-toast";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { shortcutServiceClient } from "@/connect";
-import { useAuth } from "@/contexts/AuthContext";
-import { useMemoFilterContext } from "@/contexts/MemoFilterContext";
+import { shortcutServiceClient } from "@/grpcweb";
+import useAsyncEffect from "@/hooks/useAsyncEffect";
 import { cn } from "@/lib/utils";
-import { Shortcut } from "@/types/proto/api/v1/shortcut_service_pb";
+import { userStore } from "@/store";
+import memoFilterStore from "@/store/memoFilter";
+import { Shortcut } from "@/types/proto/api/v1/shortcut_service";
 import { useTranslate } from "@/utils/i18n";
 import CreateShortcutDialog from "../CreateShortcutDialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -21,17 +23,16 @@ const getShortcutId = (name: string): string => {
   return parts.length === 4 ? parts[3] : "";
 };
 
-function ShortcutsSection() {
+const ShortcutsSection = observer(() => {
   const t = useTranslate();
-  const { shortcuts, refetchSettings } = useAuth();
-  const { shortcut: selectedShortcut, setShortcut } = useMemoFilterContext();
+  const shortcuts = userStore.state.shortcuts;
   const [isCreateShortcutDialogOpen, setIsCreateShortcutDialogOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Shortcut | undefined>();
   const [editingShortcut, setEditingShortcut] = useState<Shortcut | undefined>();
 
-  useEffect(() => {
-    refetchSettings();
-  }, [refetchSettings]);
+  useAsyncEffect(async () => {
+    await userStore.fetchUserSettings();
+  }, []);
 
   const handleDeleteShortcut = async (shortcut: Shortcut) => {
     setDeleteTarget(shortcut);
@@ -40,7 +41,7 @@ function ShortcutsSection() {
   const confirmDeleteShortcut = async () => {
     if (!deleteTarget) return;
     await shortcutServiceClient.deleteShortcut({ name: deleteTarget.name });
-    await refetchSettings();
+    await userStore.fetchUserSettings();
     toast.success(t("setting.shortcut.delete-success", { title: deleteTarget.title }));
     setDeleteTarget(undefined);
   };
@@ -81,7 +82,7 @@ function ShortcutsSection() {
           const maybeEmoji = shortcut.title.split(" ")[0];
           const emoji = emojiRegex.test(maybeEmoji) ? maybeEmoji : undefined;
           const title = emoji ? shortcut.title.replace(emoji, "") : shortcut.title;
-          const selected = selectedShortcut === shortcutId;
+          const selected = memoFilterStore.shortcut === shortcutId;
           return (
             <div
               key={shortcutId}
@@ -89,7 +90,7 @@ function ShortcutsSection() {
             >
               <span
                 className={cn("truncate cursor-pointer text-muted-foreground", selected && "text-primary font-medium")}
-                onClick={() => (selected ? setShortcut(undefined) : setShortcut(shortcutId))}
+                onClick={() => (selected ? memoFilterStore.setShortcut(undefined) : memoFilterStore.setShortcut(shortcutId))}
               >
                 {emoji && <span className="text-base mr-1">{emoji}</span>}
                 {title.trim()}
@@ -130,6 +131,6 @@ function ShortcutsSection() {
       />
     </div>
   );
-}
+});
 
 export default ShortcutsSection;

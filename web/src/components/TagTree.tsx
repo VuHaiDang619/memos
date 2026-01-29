@@ -1,7 +1,8 @@
 import { ChevronRightIcon, HashIcon } from "lucide-react";
+import { observer } from "mobx-react-lite";
 import { useEffect, useState } from "react";
 import useToggle from "react-use/lib/useToggle";
-import { type MemoFilter, useMemoFilterContext } from "@/contexts/MemoFilterContext";
+import memoFilterStore, { MemoFilter } from "@/store/memoFilter";
 
 interface Tag {
   key: string;
@@ -85,10 +86,9 @@ interface TagItemContainerProps {
   expandSubTags: boolean;
 }
 
-const TagItemContainer = (props: TagItemContainerProps) => {
+const TagItemContainer = observer((props: TagItemContainerProps) => {
   const { tag, expandSubTags } = props;
-  const { getFiltersByFactor, addFilter, removeFilter } = useMemoFilterContext();
-  const tagFilters = getFiltersByFactor("tagSearch");
+  const tagFilters = memoFilterStore.getFiltersByFactor("tagSearch");
   const isActive = tagFilters.some((f: MemoFilter) => f.value === tag.text);
   const hasSubTags = tag.subTags.length > 0;
   const [showSubTags, toggleSubTags] = useToggle(false);
@@ -99,11 +99,9 @@ const TagItemContainer = (props: TagItemContainerProps) => {
 
   const handleTagClick = () => {
     if (isActive) {
-      removeFilter((f: MemoFilter) => f.factor === "tagSearch" && f.value === tag.text);
+      memoFilterStore.removeFilter((f: MemoFilter) => f.factor === "tagSearch" && f.value === tag.text);
     } else {
-      // Remove all existing tag filters first, then add the new one
-      removeFilter((f: MemoFilter) => f.factor === "tagSearch");
-      addFilter({
+      memoFilterStore.addFilter({
         factor: "tagSearch",
         value: tag.text,
       });
@@ -155,6 +153,6 @@ const TagItemContainer = (props: TagItemContainerProps) => {
       ) : null}
     </>
   );
-};
+});
 
 export default TagTree;

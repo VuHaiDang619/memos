@@ -1,53 +1,95 @@
 import { useMemo } from "react";
-import { useAuth } from "@/contexts/AuthContext";
-import { useInstance } from "@/contexts/InstanceContext";
-import { useMemoFilterContext } from "@/contexts/MemoFilterContext";
-import { Visibility } from "@/types/proto/api/v1/memo_service_pb";
+import { instanceStore, userStore } from "@/store";
+import { extractUserIdFromName } from "@/store/common";
+import memoFilterStore from "@/store/memoFilter";
+import { InstanceSetting_Key } from "@/types/proto/api/v1/instance_service";
+import { Visibility } from "@/types/proto/api/v1/memo_service";
 
-const extractUserIdFromName = (name: string): string => {
-  const match = name.match(/users\/(\d+)/);
-  return match ? match[1] : "";
-};
-
-const getVisibilityName = (visibility: Visibility): string => {
-  switch (visibility) {
-    case Visibility.PUBLIC:
-      return "PUBLIC";
-    case Visibility.PROTECTED:
-      return "PROTECTED";
-    case Visibility.PRIVATE:
-      return "PRIVATE";
-    default:
-      return "PRIVATE";
-  }
-};
-
+// Helper function to extract shortcut ID from resource name
+// Format: users/{user}/shortcuts/{shortcut}
 const getShortcutId = (name: string): string => {
   const parts = name.split("/");
   return parts.length === 4 ? parts[3] : "";
 };
 
 export interface UseMemoFiltersOptions {
+  /**
+   * User name to scope memos to (e.g., "users/123")
+   * If undefined, no creator filter is applied (useful for Explore page)
+   */
   creatorName?: string;
+
+  /**
+   * Whether to include shortcut filter from memoFilterStore
+   * Default: false
+   */
   includeShortcuts?: boolean;
+
+  /**
+   * Whether to include pinned filter from memoFilterStore
+   * Default: false
+   */
   includePinned?: boolean;
+
+  /**
+   * Visibility levels to filter by (for Explore page)
+   * If provided, adds visibility filter to show only specified visibility levels
+   * Default: undefined (no visibility filter)
+   *
+   * **Security Note**: This filter is enforced at the API level. The backend is responsible
+   * for respecting visibility permissions when:
+   * - Returning memo lists (filtered by this parameter)
+   * - Calculating statistics (should only count visible memos)
+   * - Aggregating tags (should only include tags from visible memos)
+   *
+   * This ensures that private memo data never leaks to unauthorized users through
+   * stats, tags, or direct memo access.
+   *
+   * @example
+   * // For logged-in users on Explore
+   * visibilities: [Visibility.PUBLIC, Visibility.PROTECTED]
+   *
+   * @example
+   * // For visitors on Explore
+   * visibilities: [Visibility.PUBLIC]
+   */
   visibilities?: Visibility[];
 }
 
+/**
+ * Hook to build memo filter string based on active filters and options.
+ *
+ * This hook consolidates filter building logic that was previously duplicated
+ * across Home, Explore, Archived, and UserProfile pages.
+ *
+ * @param options - Configuration for filter building
+ * @returns Filter string to pass to API, or undefined if no filters
+ *
+ * @example
+ * // Home page - include everything
+ * const filter = useMemoFilters({
+ *   creatorName: user.name,
+ *   includeShortcuts: true,
+ *   includePinned: true
+ * });
+ *
+ * @example
+ * // Explore page - no creator scoping
+ * const filter = useMemoFilters({
+ *   includeShortcuts: false,
+ *   includePinned: false
+ * });
+ */
 export const useMemoFilters = (options: UseMemoFiltersOptions = {}): string | undefined => {
   const { creatorName, includeShortcuts = false, includePinned = false, visibilities } = options;
-
-  const { shortcuts } = useAuth();
-  const { filters, shortcut: currentShortcut } = useMemoFilterContext();
-  const { memoRelatedSetting } = useInstance();
 
   // Get selected shortcut if needed
   const selectedShortcut = useMemo(() => {
     if (!includeShortcuts) return undefined;
-    return shortcuts.find((shortcut) => getShortcutId(shortcut.name) === currentShortcut);
-  }, [includeShortcuts, currentShortcut, shortcuts]);
+    return userStore.state.shortcuts.find((shortcut) => getShortcutId(shortcut.name) === memoFilterStore.shortcut);
+  }, [includeShortcuts, memoFilterStore.shortcut, userStore.state.shortcuts]);
 
-  // Build filter
+  // Build filter - wrapped in useMemo but also using observer for reactivity
   return useMemo(() => {
     const conditions: string[] = [];
 
@@ -61,8 +103,8 @@ export const useMemoFilters = (options: UseMemoFiltersOptions = {}): string | un
       conditions.push(selectedShortcut.filter);
     }
 
-    // Add active filters from context
-    for (const filter of filters) {
+    // Add active filters from memoFilterStore
+    for (const filter of memoFilterStore.filters) {
       if (filter.factor === "contentSearch") {
         conditions.push(`content.contains("${filter.value}")`);
       } else if (filter.factor === "tagSearch") {
@@ -71,6 +113,7 @@ export const useMemoFilters = (options: UseMemoFiltersOptions = {}): string | un
         if (includePinned) {
           conditions.push(`pinned`);
         }
+        // Skip pinned filter if not enabled
       } else if (filter.factor === "property.hasLink") {
         conditions.push(`has_link`);
       } else if (filter.factor === "property.hasTaskList") {
@@ -78,9 +121,12 @@ export const useMemoFilters = (options: UseMemoFiltersOptions = {}): string | un
       } else if (filter.factor === "property.hasCode") {
         conditions.push(`has_code`);
       } else if (filter.factor === "displayTime") {
-        const displayWithUpdateTime = memoRelatedSetting?.displayWithUpdateTime ?? false;
+        // Check instance setting for display time factor
+        const displayWithUpdateTime = instanceStore.getInstanceSettingByKey(InstanceSetting_Key.MEMO_RELATED).memoRelatedSetting
+          ?.displayWithUpdateTime;
         const factor = displayWithUpdateTime ? "updated_ts" : "created_ts";
 
+        // Convert date to UTC timestamp range
         const filterDate = new Date(filter.value);
         const filterUtcTimestamp = filterDate.getTime() + filterDate.getTimezoneOffset() * 60 * 1000;
         const timestampAfter = filterUtcTimestamp / 1000;
@@ -89,12 +135,14 @@ export const useMemoFilters = (options: UseMemoFiltersOptions = {}): string | un
       }
     }
 
-    // Add visibility filter if specified
+    // Add visibility filter if specified (for Explore page)
     if (visibilities && visibilities.length > 0) {
-      const visibilityValues = visibilities.map((v) => `"${getVisibilityName(v)}"`).join(", ");
+      // Build visibility filter based on allowed visibility levels
+      // Format: visibility in ["PUBLIC", "PROTECTED"]
+      const visibilityValues = visibilities.map((v) => `"${v}"`).join(", ");
       conditions.push(`visibility in [${visibilityValues}]`);
     }
 
     return conditions.length > 0 ? conditions.join(" && ") : undefined;
-  }, [creatorName, includeShortcuts, includePinned, visibilities, selectedShortcut, filters, memoRelatedSetting]);
+  }, [creatorName, includeShortcuts, includePinned, visibilities, selectedShortcut, memoFilterStore.filters]);
 };

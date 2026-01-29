@@ -1,23 +1,31 @@
-import { useRef } from "react";
+import { useContext, useRef } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useUpdateMemo } from "@/hooks/useMemoQueries";
+import { memoStore } from "@/store";
 import { toggleTaskAtIndex } from "@/utils/markdown-manipulation";
-import { useMemoViewContext, useMemoViewDerived } from "../MemoView/MemoViewContext";
-import type { ReactMarkdownProps } from "./markdown/types";
+import { MemoContentContext } from "./MemoContentContext";
 
-interface TaskListItemProps extends React.InputHTMLAttributes<HTMLInputElement>, ReactMarkdownProps {
+/**
+ * Custom checkbox component for react-markdown task lists
+ *
+ * Handles interactive task checkbox clicks and updates memo content.
+ * This component is used via react-markdown's components prop.
+ *
+ * Note: This component should only be used for task list checkboxes.
+ * Regular inputs are handled by the default input element.
+ */
+
+interface TaskListItemProps extends React.InputHTMLAttributes<HTMLInputElement> {
+  node?: any; // AST node from react-markdown
   checked?: boolean;
 }
 
-export const TaskListItem: React.FC<TaskListItemProps> = ({ checked, node: _node, ...props }) => {
-  const { memo } = useMemoViewContext();
-  const { readonly } = useMemoViewDerived();
+export const TaskListItem: React.FC<TaskListItemProps> = ({ checked, ...props }) => {
+  const context = useContext(MemoContentContext);
   const checkboxRef = useRef<HTMLButtonElement>(null);
-  const { mutate: updateMemo } = useUpdateMemo();
 
   const handleChange = async (newChecked: boolean) => {
-    // Don't update if readonly or no memo
-    if (readonly || !memo) {
+    // Don't update if readonly or no memo context
+    if (context.readonly || !context.memoName) {
       return;
     }
 
@@ -34,19 +42,14 @@ export const TaskListItem: React.FC<TaskListItemProps> = ({ checked, node: _node
     if (taskIndexStr !== null) {
       taskIndex = parseInt(taskIndexStr);
     } else {
-      // Fallback: Calculate index by counting task list items
-      // Walk up to find the parent element with all task items
-      let searchRoot = listItem.parentElement;
-      while (searchRoot && !searchRoot.classList.contains("contains-task-list")) {
-        searchRoot = searchRoot.parentElement;
+      // Fallback: Calculate index by counting ALL task list items in the memo
+      // Use the container ref from context for proper scoping
+      const container = context.containerRef?.current;
+      if (!container) {
+        return;
       }
 
-      // If not found, search from the document root
-      if (!searchRoot) {
-        searchRoot = document.body;
-      }
-
-      const allTaskItems = searchRoot.querySelectorAll("li.task-list-item");
+      const allTaskItems = container.querySelectorAll("li.task-list-item");
       for (let i = 0; i < allTaskItems.length; i++) {
         if (allTaskItems[i] === listItem) {
           taskIndex = i;
@@ -56,16 +59,24 @@ export const TaskListItem: React.FC<TaskListItemProps> = ({ checked, node: _node
     }
 
     // Update memo content using the string manipulation utility
+    const memo = memoStore.getMemoByName(context.memoName);
+    if (!memo) {
+      return;
+    }
+
     const newContent = toggleTaskAtIndex(memo.content, taskIndex, newChecked);
-    updateMemo({
-      update: {
+    await memoStore.updateMemo(
+      {
         name: memo.name,
         content: newContent,
       },
-      updateMask: ["content"],
-    });
+      ["content"],
+    );
   };
 
   // Override the disabled prop from remark-gfm (which defaults to true)
-  return <Checkbox ref={checkboxRef} checked={checked} disabled={readonly} onCheckedChange={handleChange} className={props.className} />;
+  // We want interactive checkboxes, only disabled when readonly
+  return (
+    <Checkbox ref={checkboxRef} checked={checked} disabled={context.readonly} onCheckedChange={handleChange} className={props.className} />
+  );
 };

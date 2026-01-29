@@ -1,28 +1,26 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 
-interface SettingTableColumn<T = Record<string, unknown>> {
+interface SettingTableColumn {
   key: string;
   header: string;
   className?: string;
-  render?: (value: T[keyof T], row: T) => React.ReactNode;
+  render?: (value: any, row: any) => React.ReactNode;
 }
 
-interface SettingTableProps<T = Record<string, unknown>> {
-  columns: SettingTableColumn<T>[];
-  data: T[];
+interface SettingTableProps {
+  columns: SettingTableColumn[];
+  data: any[];
   emptyMessage?: string;
   className?: string;
-  getRowKey?: (row: T, index: number) => string;
+  getRowKey?: (row: any, index: number) => string;
 }
 
-const SettingTable = <T extends Record<string, unknown>>({
-  columns,
-  data,
-  emptyMessage = "No data",
-  className,
-  getRowKey,
-}: SettingTableProps<T>) => {
+/**
+ * Standardized table component for settings data lists
+ * Provides consistent styling for tables in settings pages
+ */
+const SettingTable: React.FC<SettingTableProps> = ({ columns, data, emptyMessage = "No data", className, getRowKey }) => {
   return (
     <div className={cn("w-full overflow-x-auto", className)}>
       <div className="inline-block min-w-full align-middle border border-border rounded-lg">
@@ -49,8 +47,8 @@ const SettingTable = <T extends Record<string, unknown>>({
                 return (
                   <tr key={rowKey}>
                     {columns.map((column) => {
-                      const value = row[column.key as keyof T] as T[keyof T];
-                      const content = column.render ? column.render(value, row) : (value as React.ReactNode);
+                      const value = row[column.key];
+                      const content = column.render ? column.render(value, row) : value;
                       return (
                         <td key={column.key} className={cn("whitespace-nowrap px-3 py-2 text-sm text-muted-foreground", column.className)}>
                           {content}

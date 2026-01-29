@@ -1,5 +1,6 @@
-import { useInstance } from "@/contexts/InstanceContext";
+import { observer } from "mobx-react-lite";
 import { cn } from "@/lib/utils";
+import { instanceStore } from "@/store";
 import UserAvatar from "./UserAvatar";
 
 interface Props {
@@ -7,9 +8,9 @@ interface Props {
   collapsed?: boolean;
 }
 
-function MemosLogo(props: Props) {
+const MemosLogo = observer((props: Props) => {
   const { collapsed } = props;
-  const { generalSetting: instanceGeneralSetting } = useInstance();
+  const instanceGeneralSetting = instanceStore.state.generalSetting;
   const title = instanceGeneralSetting.customProfile?.title || "Memos";
   const avatarUrl = instanceGeneralSetting.customProfile?.logoUrl || "/full-logo.webp";
 
@@ -21,6 +22,6 @@ function MemosLogo(props: Props) {
       </div>
     </div>
   );
-}
+});
 
 export default MemosLogo;

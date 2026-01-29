@@ -11,7 +11,11 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { FilterFactor, getMemoFilterKey, MemoFilter, useMemoFilterContext } from "@/contexts/MemoFilterContext";
+import { observer } from "mobx-react-lite";
+import { useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
+import { memoFilterStore } from "@/store";
+import { FilterFactor, getMemoFilterKey, MemoFilter, stringifyFilters } from "@/store/memoFilter";
 import { useTranslate } from "@/utils/i18n";
 
 interface FilterConfig {
@@ -54,12 +58,21 @@ const FILTER_CONFIGS: Record<FilterFactor, FilterConfig> = {
   },
 };
 
-const MemoFilters = () => {
+const MemoFilters = observer(() => {
   const t = useTranslate();
-  const { filters, removeFilter } = useMemoFilterContext();
+  const [, setSearchParams] = useSearchParams();
+  const filters = memoFilterStore.filters;
+
+  useEffect(() => {
+    const searchParams = new URLSearchParams();
+    if (filters.length > 0) {
+      searchParams.set("filter", stringifyFilters(filters));
+    }
+    setSearchParams(searchParams);
+  }, [filters, setSearchParams]);
 
   const handleRemoveFilter = (filter: MemoFilter) => {
-    removeFilter((f: MemoFilter) => isEqual(f, filter));
+    memoFilterStore.removeFilter((f: MemoFilter) => isEqual(f, filter));
   };
 
   const getFilterDisplayText = (filter: MemoFilter): string => {
@@ -99,7 +112,7 @@ const MemoFilters = () => {
       })}
     </div>
   );
-};
+});
 
 MemoFilters.displayName = "MemoFilters";
 

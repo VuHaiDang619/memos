@@ -1,6 +1,6 @@
-import { timestampDate } from "@bufbuild/protobuf/wkt";
 import dayjs from "dayjs";
 import { ExternalLinkIcon, PaperclipIcon, SearchIcon, Trash } from "lucide-react";
+import { observer } from "mobx-react-lite";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "react-hot-toast";
 import { Link } from "react-router-dom";
@@ -11,29 +11,26 @@ import MobileHeader from "@/components/MobileHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { attachmentServiceClient } from "@/connect";
-import { useDeleteAttachment } from "@/hooks/useAttachmentQueries";
+import { attachmentServiceClient } from "@/grpcweb";
 import useDialog from "@/hooks/useDialog";
 import useLoading from "@/hooks/useLoading";
-import useMediaQuery from "@/hooks/useMediaQuery";
+import useResponsiveWidth from "@/hooks/useResponsiveWidth";
 import i18n from "@/i18n";
-import { handleError } from "@/lib/error";
-import type { Attachment } from "@/types/proto/api/v1/attachment_service_pb";
+import { attachmentStore } from "@/store";
+import type { Attachment } from "@/types/proto/api/v1/attachment_service";
 import { useTranslate } from "@/utils/i18n";
 
 const PAGE_SIZE = 50;
 
+/**
+ * Groups attachments by month for organized display
+ */
 const groupAttachmentsByDate = (attachments: Attachment[]): Map<string, Attachment[]> => {
   const grouped = new Map<string, Attachment[]>();
-  const sorted = [...attachments].sort((a, b) => {
-    const aTime = a.createTime ? timestampDate(a.createTime) : undefined;
-    const bTime = b.createTime ? timestampDate(b.createTime) : undefined;
-    return dayjs(bTime).unix() - dayjs(aTime).unix();
-  });
+  const sorted = [...attachments].sort((a, b) => dayjs(b.createTime).unix() - dayjs(a.createTime).unix());
 
   for (const attachment of sorted) {
-    const createTime = attachment.createTime ? timestampDate(attachment.createTime) : undefined;
-    const monthKey = dayjs(createTime).format("YYYY-MM");
+    const monthKey = dayjs(attachment.createTime).format("YYYY-MM");
     const group = grouped.get(monthKey) ?? [];
     group.push(attachment);
     grouped.set(monthKey, group);
@@ -42,12 +39,18 @@ const groupAttachmentsByDate = (attachments: Attachment[]): Map<string, Attachme
   return grouped;
 };
 
+/**
+ * Filters attachments based on search query
+ */
 const filterAttachments = (attachments: Attachment[], searchQuery: string): Attachment[] => {
   if (!searchQuery.trim()) return attachments;
   const query = searchQuery.toLowerCase();
   return attachments.filter((attachment) => attachment.filename.toLowerCase().includes(query));
 };
 
+/**
+ * Individual attachment item component
+ */
 interface AttachmentItemProps {
   attachment: Attachment;
 }
@@ -68,12 +71,11 @@ const AttachmentItem = ({ attachment }: AttachmentItemProps) => (
   </div>
 );
 
-const Attachments = () => {
+const Attachments = observer(() => {
   const t = useTranslate();
-  const md = useMediaQuery("md");
+  const { md } = useResponsiveWidth();
   const loadingState = useLoading();
   const deleteUnusedAttachmentsDialog = useDialog();
-  const { mutateAsync: deleteAttachment } = useDeleteAttachment();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -99,10 +101,8 @@ const Attachments = () => {
         setAttachments(fetchedAttachments);
         setNextPageToken(nextPageToken ?? "");
       } catch (error) {
-        handleError(error, toast.error, {
-          context: "Failed to fetch attachments",
-          fallbackMessage: "Failed to load attachments. Please try again.",
-        });
+        console.error("Failed to fetch attachments:", error);
+        toast.error("Failed to load attachments. Please try again.");
       } finally {
         loadingState.setFinish();
       }
@@ -125,10 +125,8 @@ const Attachments = () => {
       setAttachments((prev) => [...prev, ...fetchedAttachments]);
       setNextPageToken(newPageToken ?? "");
     } catch (error) {
-      handleError(error, toast.error, {
-        context: "Failed to load more attachments",
-        fallbackMessage: "Failed to load more attachments. Please try again.",
-      });
+      console.error("Failed to load more attachments:", error);
+      toast.error("Failed to load more attachments. Please try again.");
     } finally {
       setIsLoadingMore(false);
     }
@@ -145,40 +143,24 @@ const Attachments = () => {
       setNextPageToken(nextPageToken ?? "");
       loadingState.setFinish();
     } catch (error) {
-      handleError(error, toast.error, {
-        context: "Failed to refetch attachments",
-        fallbackMessage: "Failed to refresh attachments. Please try again.",
-        onError: () => loadingState.setError(),
-      });
+      console.error("Failed to refetch attachments:", error);
+      loadingState.setError();
+      toast.error("Failed to refresh attachments. Please try again.");
     }
   }, [loadingState]);
 
   // Delete all unused attachments
   const handleDeleteUnusedAttachments = useCallback(async () => {
     try {
-      let allUnusedAttachments: Attachment[] = [];
-      let nextPageToken = "";
-      do {
-        const response = await attachmentServiceClient.listAttachments({
-          pageSize: 1000,
-          pageToken: nextPageToken,
-          filter: "memo_id == null",
-        });
-        allUnusedAttachments = [...allUnusedAttachments, ...response.attachments];
-        nextPageToken = response.nextPageToken;
-      } while (nextPageToken);
-
-      await Promise.all(allUnusedAttachments.map((attachment) => deleteAttachment(attachment.name)));
+      await Promise.all(unusedAttachments.map((attachment) => attachmentStore.deleteAttachment(attachment.name)));
       toast.success(t("resource.delete-all-unused-success"));
     } catch (error) {
-      handleError(error, toast.error, {
-        context: "Failed to delete unused attachments",
-        fallbackMessage: t("resource.delete-all-unused-error"),
-      });
+      console.error("Failed to delete unused attachments:", error);
+      toast.error(t("resource.delete-all-unused-error"));
     } finally {
       await handleRefetch();
     }
-  }, [t, handleRefetch, deleteAttachment]);
+  }, [unusedAttachments, t, handleRefetch]);
 
   // Handle search input change
   const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -287,6 +269,6 @@ const Attachments = () => {
       />
     </section>
   );
-};
+});
 
 export default Attachments;

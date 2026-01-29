@@ -1,17 +1,18 @@
+import { observer } from "mobx-react-lite";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { useInstance } from "@/contexts/InstanceContext";
+import { instanceStore } from "@/store";
 import Navigation from "./Navigation";
 import UserAvatar from "./UserAvatar";
 
-const NavigationDrawer = () => {
+const NavigationDrawer = observer(() => {
   const location = useLocation();
   const [open, setOpen] = useState(false);
-  const { generalSetting } = useInstance();
-  const title = generalSetting.customProfile?.title || "Memos";
-  const avatarUrl = generalSetting.customProfile?.logoUrl || "/full-logo.webp";
+  const instanceGeneralSetting = instanceStore.state.generalSetting;
+  const title = instanceGeneralSetting.customProfile?.title || "Memos";
+  const avatarUrl = instanceGeneralSetting.customProfile?.logoUrl || "/full-logo.webp";
 
   useEffect(() => {
     setOpen(false);
@@ -33,6 +34,6 @@ const NavigationDrawer = () => {
       </SheetContent>
     </Sheet>
   );
-};
+});
 
 export default NavigationDrawer;

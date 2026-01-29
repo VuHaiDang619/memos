@@ -161,20 +161,20 @@ func (c *Cache) Delete(_ context.Context, key string) {
 
 // Clear removes all values from the cache.
 func (c *Cache) Clear(_ context.Context) {
-	count := 0
-	c.data.Range(func(key, value any) bool {
-		if c.config.OnEviction != nil {
+	if c.config.OnEviction != nil {
+		c.data.Range(func(key, value any) bool {
 			itm, ok := value.(item)
-			if ok {
-				if keyStr, ok := key.(string); ok {
-					c.config.OnEviction(keyStr, itm.value)
-				}
+			if !ok {
+				return true
 			}
-		}
-		c.data.Delete(key)
-		count++
-		return true
-	})
+			if keyStr, ok := key.(string); ok {
+				c.config.OnEviction(keyStr, itm.value)
+			}
+			return true
+		})
+	}
+
+	c.data = sync.Map{}
 	(&c.itemCount).Store(0)
 }
 

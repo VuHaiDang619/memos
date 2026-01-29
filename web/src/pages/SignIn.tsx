@@ -1,3 +1,4 @@
+import { observer } from "mobx-react-lite";
 import { useEffect, useState } from "react";
 import { toast } from "react-hot-toast";
 import { Link } from "react-router-dom";
@@ -5,29 +6,28 @@ import AuthFooter from "@/components/AuthFooter";
 import PasswordSignInForm from "@/components/PasswordSignInForm";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { identityProviderServiceClient } from "@/connect";
-import { useInstance } from "@/contexts/InstanceContext";
-import { extractIdentityProviderIdFromName } from "@/helpers/resource-names";
+import { identityProviderServiceClient } from "@/grpcweb";
 import { absolutifyLink } from "@/helpers/utils";
 import useCurrentUser from "@/hooks/useCurrentUser";
-import { handleError } from "@/lib/error";
 import { Routes } from "@/router";
-import { IdentityProvider, IdentityProvider_Type } from "@/types/proto/api/v1/idp_service_pb";
+import { instanceStore } from "@/store";
+import { extractIdentityProviderIdFromName } from "@/store/common";
+import { IdentityProvider, IdentityProvider_Type } from "@/types/proto/api/v1/idp_service";
 import { useTranslate } from "@/utils/i18n";
 import { storeOAuthState } from "@/utils/oauth";
 
-const SignIn = () => {
+const SignIn = observer(() => {
   const t = useTranslate();
   const currentUser = useCurrentUser();
   const [identityProviderList, setIdentityProviderList] = useState<IdentityProvider[]>([]);
-  const { generalSetting: instanceGeneralSetting } = useInstance();
+  const instanceGeneralSetting = instanceStore.state.generalSetting;
 
   // Redirect to root page if already signed in.
   useEffect(() => {
-    if (currentUser?.name) {
+    if (currentUser) {
       window.location.href = Routes.ROOT;
     }
-  }, [currentUser]);
+  }, []);
 
   // Prepare identity provider list.
   useEffect(() => {
@@ -41,7 +41,7 @@ const SignIn = () => {
   const handleSignInWithIdentityProvider = async (identityProvider: IdentityProvider) => {
     if (identityProvider.type === IdentityProvider_Type.OAUTH2) {
       const redirectUri = absolutifyLink("/auth/callback");
-      const oauth2Config = identityProvider.config?.config?.case === "oauth2Config" ? identityProvider.config.config.value : undefined;
+      const oauth2Config = identityProvider.config?.oauth2Config;
       if (!oauth2Config) {
         toast.error("Identity provider configuration is invalid.");
         return;
@@ -49,24 +49,20 @@ const SignIn = () => {
 
       try {
         // Generate and store secure state parameter with CSRF protection
-        // Also generate PKCE parameters (code_challenge) for enhanced security
         const identityProviderId = extractIdentityProviderIdFromName(identityProvider.name);
-        const { state, codeChallenge } = await storeOAuthState(identityProviderId);
+        const state = storeOAuthState(identityProviderId);
 
-        // Build OAuth authorization URL with secure state and PKCE
-        // Using S256 (SHA-256) as the code_challenge_method per RFC 7636
+        // Build OAuth authorization URL with secure state
         const authUrl = `${oauth2Config.authUrl}?client_id=${
           oauth2Config.clientId
         }&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&response_type=code&scope=${encodeURIComponent(
           oauth2Config.scopes.join(" "),
-        )}&code_challenge=${codeChallenge}&code_challenge_method=S256`;
+        )}`;
 
         window.location.href = authUrl;
       } catch (error) {
-        handleError(error, toast.error, {
-          context: "Failed to initiate OAuth flow",
-          fallbackMessage: "Failed to initiate sign-in. Please try again.",
-        });
+        console.error("Failed to initiate OAuth flow:", error);
+        toast.error("Failed to initiate sign-in. Please try again.");
       }
     }
   };
@@ -81,7 +77,7 @@ const SignIn = () => {
         {!instanceGeneralSetting.disallowPasswordAuth ? (
           <PasswordSignInForm />
         ) : (
-          identityProviderList.length === 0 && <p className="w-full text-2xl mt-2 text-muted-foreground">Password auth is not allowed.</p>
+          identityProviderList.length == 0 && <p className="w-full text-2xl mt-2 text-muted-foreground">Password auth is not allowed.</p>
         )}
         {!instanceGeneralSetting.disallowUserRegistration && !instanceGeneralSetting.disallowPasswordAuth && (
           <p className="w-full mt-4 text-sm">
@@ -119,6 +115,6 @@ const SignIn = () => {
       <AuthFooter />
     </div>
   );
-};
+});
 
 export default SignIn;

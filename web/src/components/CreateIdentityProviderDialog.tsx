@@ -1,5 +1,3 @@
-import { create } from "@bufbuild/protobuf";
-import { FieldMaskSchema } from "@bufbuild/protobuf/wkt";
 import { useEffect, useState } from "react";
 import { toast } from "react-hot-toast";
 import { Button } from "@/components/ui/button";
@@ -7,118 +5,96 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { identityProviderServiceClient } from "@/connect";
+import { identityProviderServiceClient } from "@/grpcweb";
 import { absolutifyLink } from "@/helpers/utils";
-import { handleError } from "@/lib/error";
-import {
-  FieldMapping,
-  FieldMappingSchema,
-  IdentityProvider,
-  IdentityProvider_Type,
-  IdentityProviderConfigSchema,
-  IdentityProviderSchema,
-  OAuth2Config,
-  OAuth2ConfigSchema,
-} from "@/types/proto/api/v1/idp_service_pb";
+import { FieldMapping, IdentityProvider, IdentityProvider_Type, OAuth2Config } from "@/types/proto/api/v1/idp_service";
 import { useTranslate } from "@/utils/i18n";
 
 const templateList: IdentityProvider[] = [
-  create(IdentityProviderSchema, {
+  {
     name: "",
     title: "GitHub",
     type: IdentityProvider_Type.OAUTH2,
     identifierFilter: "",
-    config: create(IdentityProviderConfigSchema, {
-      config: {
-        case: "oauth2Config",
-        value: create(OAuth2ConfigSchema, {
-          clientId: "",
-          clientSecret: "",
-          authUrl: "https://github.com/login/oauth/authorize",
-          tokenUrl: "https://github.com/login/oauth/access_token",
-          userInfoUrl: "https://api.github.com/user",
-          scopes: ["read:user"],
-          fieldMapping: create(FieldMappingSchema, {
-            identifier: "login",
-            displayName: "name",
-            email: "email",
-          }),
+    config: {
+      oauth2Config: {
+        clientId: "",
+        clientSecret: "",
+        authUrl: "https://github.com/login/oauth/authorize",
+        tokenUrl: "https://github.com/login/oauth/access_token",
+        userInfoUrl: "https://api.github.com/user",
+        scopes: ["read:user"],
+        fieldMapping: FieldMapping.fromPartial({
+          identifier: "login",
+          displayName: "name",
+          email: "email",
         }),
       },
-    }),
-  }),
-  create(IdentityProviderSchema, {
+    },
+  },
+  {
     name: "",
     title: "GitLab",
     type: IdentityProvider_Type.OAUTH2,
     identifierFilter: "",
-    config: create(IdentityProviderConfigSchema, {
-      config: {
-        case: "oauth2Config",
-        value: create(OAuth2ConfigSchema, {
-          clientId: "",
-          clientSecret: "",
-          authUrl: "https://gitlab.com/oauth/authorize",
-          tokenUrl: "https://gitlab.com/oauth/token",
-          userInfoUrl: "https://gitlab.com/oauth/userinfo",
-          scopes: ["openid"],
-          fieldMapping: create(FieldMappingSchema, {
-            identifier: "name",
-            displayName: "name",
-            email: "email",
-          }),
+    config: {
+      oauth2Config: {
+        clientId: "",
+        clientSecret: "",
+        authUrl: "https://gitlab.com/oauth/authorize",
+        tokenUrl: "https://gitlab.com/oauth/token",
+        userInfoUrl: "https://gitlab.com/oauth/userinfo",
+        scopes: ["openid"],
+        fieldMapping: FieldMapping.fromPartial({
+          identifier: "name",
+          displayName: "name",
+          email: "email",
         }),
       },
-    }),
-  }),
-  create(IdentityProviderSchema, {
+    },
+  },
+  {
     name: "",
     title: "Google",
     type: IdentityProvider_Type.OAUTH2,
     identifierFilter: "",
-    config: create(IdentityProviderConfigSchema, {
-      config: {
-        case: "oauth2Config",
-        value: create(OAuth2ConfigSchema, {
-          clientId: "",
-          clientSecret: "",
-          authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
-          tokenUrl: "https://oauth2.googleapis.com/token",
-          userInfoUrl: "https://www.googleapis.com/oauth2/v2/userinfo",
-          scopes: ["https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"],
-          fieldMapping: create(FieldMappingSchema, {
-            identifier: "email",
-            displayName: "name",
-            email: "email",
-          }),
+    config: {
+      oauth2Config: {
+        clientId: "",
+        clientSecret: "",
+        authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+        tokenUrl: "https://oauth2.googleapis.com/token",
+        userInfoUrl: "https://www.googleapis.com/oauth2/v2/userinfo",
+        scopes: ["https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"],
+        fieldMapping: FieldMapping.fromPartial({
+          identifier: "email",
+          displayName: "name",
+          email: "email",
         }),
       },
-    }),
-  }),
-  create(IdentityProviderSchema, {
+    },
+  },
+  {
     name: "",
     title: "Custom",
     type: IdentityProvider_Type.OAUTH2,
     identifierFilter: "",
-    config: create(IdentityProviderConfigSchema, {
-      config: {
-        case: "oauth2Config",
-        value: create(OAuth2ConfigSchema, {
-          clientId: "",
-          clientSecret: "",
-          authUrl: "",
-          tokenUrl: "",
-          userInfoUrl: "",
-          scopes: [],
-          fieldMapping: create(FieldMappingSchema, {
-            identifier: "",
-            displayName: "",
-            email: "",
-          }),
+    config: {
+      oauth2Config: {
+        clientId: "",
+        clientSecret: "",
+        authUrl: "",
+        tokenUrl: "",
+        userInfoUrl: "",
+        scopes: [],
+        fieldMapping: FieldMapping.fromPartial({
+          identifier: "",
+          displayName: "",
+          email: "",
         }),
       },
-    }),
-  }),
+    },
+  },
 ];
 
 interface Props {
@@ -136,21 +112,19 @@ function CreateIdentityProviderDialog({ open, onOpenChange, identityProvider, on
     identifierFilter: "",
   });
   const [type, setType] = useState<IdentityProvider_Type>(IdentityProvider_Type.OAUTH2);
-  const [oauth2Config, setOAuth2Config] = useState<OAuth2Config>(
-    create(OAuth2ConfigSchema, {
-      clientId: "",
-      clientSecret: "",
-      authUrl: "",
-      tokenUrl: "",
-      userInfoUrl: "",
-      scopes: [],
-      fieldMapping: create(FieldMappingSchema, {
-        identifier: "",
-        displayName: "",
-        email: "",
-      }),
+  const [oauth2Config, setOAuth2Config] = useState<OAuth2Config>({
+    clientId: "",
+    clientSecret: "",
+    authUrl: "",
+    tokenUrl: "",
+    userInfoUrl: "",
+    scopes: [],
+    fieldMapping: FieldMapping.fromPartial({
+      identifier: "",
+      displayName: "",
+      email: "",
     }),
-  );
+  });
   const [oauth2Scopes, setOAuth2Scopes] = useState<string>("");
   const [selectedTemplate, setSelectedTemplate] = useState<string>("GitHub");
   const isCreating = identityProvider === undefined;
@@ -164,21 +138,19 @@ function CreateIdentityProviderDialog({ open, onOpenChange, identityProvider, on
         identifierFilter: "",
       });
       setType(IdentityProvider_Type.OAUTH2);
-      setOAuth2Config(
-        create(OAuth2ConfigSchema, {
-          clientId: "",
-          clientSecret: "",
-          authUrl: "",
-          tokenUrl: "",
-          userInfoUrl: "",
-          scopes: [],
-          fieldMapping: create(FieldMappingSchema, {
-            identifier: "",
-            displayName: "",
-            email: "",
-          }),
+      setOAuth2Config({
+        clientId: "",
+        clientSecret: "",
+        authUrl: "",
+        tokenUrl: "",
+        userInfoUrl: "",
+        scopes: [],
+        fieldMapping: FieldMapping.fromPartial({
+          identifier: "",
+          displayName: "",
+          email: "",
         }),
-      );
+      });
       setOAuth2Scopes("");
       setSelectedTemplate("GitHub");
     }
@@ -192,8 +164,8 @@ function CreateIdentityProviderDialog({ open, onOpenChange, identityProvider, on
         identifierFilter: identityProvider.identifierFilter,
       });
       setType(identityProvider.type);
-      if (identityProvider.type === IdentityProvider_Type.OAUTH2 && identityProvider.config?.config?.case === "oauth2Config") {
-        const oauth2Config = create(OAuth2ConfigSchema, identityProvider.config.config.value || {});
+      if (identityProvider.type === IdentityProvider_Type.OAUTH2) {
+        const oauth2Config = OAuth2Config.fromPartial(identityProvider.config?.oauth2Config || {});
         setOAuth2Config(oauth2Config);
         setOAuth2Scopes(oauth2Config.scopes.join(" "));
       }
@@ -213,8 +185,8 @@ function CreateIdentityProviderDialog({ open, onOpenChange, identityProvider, on
         identifierFilter: template.identifierFilter,
       });
       setType(template.type);
-      if (template.type === IdentityProvider_Type.OAUTH2 && template.config?.config?.case === "oauth2Config") {
-        const oauth2Config = create(OAuth2ConfigSchema, template.config.config.value || {});
+      if (template.type === IdentityProvider_Type.OAUTH2) {
+        const oauth2Config = OAuth2Config.fromPartial(template.config?.oauth2Config || {});
         setOAuth2Config(oauth2Config);
         setOAuth2Scopes(oauth2Config.scopes.join(" "));
       }
@@ -229,7 +201,7 @@ function CreateIdentityProviderDialog({ open, onOpenChange, identityProvider, on
     if (basicInfo.title === "") {
       return false;
     }
-    if (type === IdentityProvider_Type.OAUTH2) {
+    if (type === "OAUTH2") {
       if (
         oauth2Config.clientId === "" ||
         oauth2Config.authUrl === "" ||
@@ -254,45 +226,38 @@ function CreateIdentityProviderDialog({ open, onOpenChange, identityProvider, on
     try {
       if (isCreating) {
         await identityProviderServiceClient.createIdentityProvider({
-          identityProvider: create(IdentityProviderSchema, {
+          identityProvider: {
             ...basicInfo,
             type: type,
-            config: create(IdentityProviderConfigSchema, {
-              config: {
-                case: "oauth2Config",
-                value: {
-                  ...oauth2Config,
-                  scopes: oauth2Scopes.split(" "),
-                },
+            config: {
+              oauth2Config: {
+                ...oauth2Config,
+                scopes: oauth2Scopes.split(" "),
               },
-            }),
-          }),
+            },
+          },
         });
         toast.success(t("setting.sso-section.sso-created", { name: basicInfo.title }));
       } else {
         await identityProviderServiceClient.updateIdentityProvider({
-          identityProvider: create(IdentityProviderSchema, {
+          identityProvider: {
             ...basicInfo,
             name: identityProvider!.name,
             type: type,
-            config: create(IdentityProviderConfigSchema, {
-              config: {
-                case: "oauth2Config",
-                value: {
-                  ...oauth2Config,
-                  scopes: oauth2Scopes.split(" "),
-                },
+            config: {
+              oauth2Config: {
+                ...oauth2Config,
+                scopes: oauth2Scopes.split(" "),
               },
-            }),
-          }),
-          updateMask: create(FieldMaskSchema, { paths: ["title", "identifier_filter", "config"] }),
+            },
+          },
+          updateMask: ["title", "identifier_filter", "config"],
         });
         toast.success(t("setting.sso-section.sso-updated", { name: basicInfo.title }));
       }
-    } catch (error: unknown) {
-      await handleError(error, toast.error, {
-        context: isCreating ? "Create identity provider" : "Update identity provider",
-      });
+    } catch (error: any) {
+      toast.error(error.details);
+      console.error(error);
     }
     onSuccess?.();
     onOpenChange(false);
@@ -371,7 +336,7 @@ function CreateIdentityProviderDialog({ open, onOpenChange, identityProvider, on
             }
           />
           <Separator className="my-2" />
-          {type === IdentityProvider_Type.OAUTH2 && (
+          {type === "OAUTH2" && (
             <>
               {isCreating && (
                 <p className="border border-border rounded-md p-2 text-sm w-full mb-2 break-all">

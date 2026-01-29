@@ -7,9 +7,24 @@ import type { StatisticsData } from "@/types/statistics";
 import MemoExplorer, { MemoExplorerContext, MemoExplorerFeatures } from "./MemoExplorer";
 
 interface Props {
+  /**
+   * Context for the explorer
+   */
   context?: MemoExplorerContext;
+
+  /**
+   * Feature configuration
+   */
   features?: MemoExplorerFeatures;
+
+  /**
+   * Statistics data computed from filtered memos
+   */
   statisticsData: StatisticsData;
+
+  /**
+   * Tag counts computed from filtered memos
+   */
   tagCount: Record<string, number>;
 }
 

@@ -9,22 +9,58 @@ export interface Position {
 }
 
 export interface UseSuggestionsOptions<T> {
+  /** Reference to the textarea element */
   editorRef: React.RefObject<HTMLTextAreaElement>;
+  /** Reference to editor actions for text manipulation */
   editorActions: React.ForwardedRef<EditorRefActions>;
+  /** Character that triggers the suggestions (e.g., '/', '#', '@') */
   triggerChar: string;
+  /** Array of items to show in suggestions */
   items: T[];
+  /** Function to filter items based on search query */
   filterItems: (items: T[], searchQuery: string) => T[];
+  /** Callback when an item is selected for autocomplete */
   onAutocomplete: (item: T, word: string, startIndex: number, actions: EditorRefActions) => void;
 }
 
 export interface UseSuggestionsReturn<T> {
+  /** Current position of the popup, or null if hidden */
   position: Position | null;
+  /** Filtered suggestions based on current search */
   suggestions: T[];
+  /** Index of the currently selected suggestion */
   selectedIndex: number;
+  /** Whether the suggestions popup is visible */
   isVisible: boolean;
+  /** Handler to select a suggestion item */
   handleItemSelect: (item: T) => void;
 }
 
+/**
+ * Shared hook for managing suggestion popups in the editor.
+ * Handles positioning, keyboard navigation, filtering, and autocomplete logic.
+ *
+ * Features:
+ * - Auto-positioning based on caret location
+ * - Keyboard navigation (Arrow Up/Down, Enter, Tab, Escape)
+ * - Smart filtering based on trigger character
+ * - Proper event cleanup
+ *
+ * @example
+ * ```tsx
+ * const { position, suggestions, selectedIndex, isVisible, handleItemSelect } = useSuggestions({
+ *   editorRef,
+ *   editorActions,
+ *   triggerChar: '#',
+ *   items: tags,
+ *   filterItems: (items, query) => items.filter(tag => tag.includes(query)),
+ *   onAutocomplete: (tag, word, index, actions) => {
+ *     actions.removeText(index, word.length);
+ *     actions.insertText(`#${tag}`);
+ *   },
+ * });
+ * ```
+ */
 export function useSuggestions<T>({
   editorRef,
   editorActions,
@@ -35,8 +71,8 @@ export function useSuggestions<T>({
 }: UseSuggestionsOptions<T>): UseSuggestionsReturn<T> {
   const [position, setPosition] = useState<Position | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const isProcessingRef = useRef(false);
 
+  // Use refs to avoid stale closures in event handlers
   const selectedRef = useRef(selectedIndex);
   selectedRef.current = selectedIndex;
 
@@ -51,6 +87,7 @@ export function useSuggestions<T>({
 
   const hide = () => setPosition(null);
 
+  // Filter items based on the current word after the trigger character
   const suggestionsRef = useRef<T[]>([]);
   suggestionsRef.current = (() => {
     const [word] = getCurrentWord();
@@ -64,29 +101,12 @@ export function useSuggestions<T>({
 
   const handleAutocomplete = (item: T) => {
     if (!editorActions || !("current" in editorActions) || !editorActions.current) {
-      console.warn("useSuggestions: editorActions not available");
+      console.warn("useSuggestions: editorActions not available for autocomplete");
       return;
     }
-    isProcessingRef.current = true;
     const [word, index] = getCurrentWord();
     onAutocomplete(item, word, index, editorActions.current);
     hide();
-    // Re-enable input handling after all DOM operations complete
-    queueMicrotask(() => {
-      isProcessingRef.current = false;
-    });
-  };
-
-  const handleNavigation = (e: KeyboardEvent, selected: number, suggestionsCount: number) => {
-    if (e.code === "ArrowDown") {
-      setSelectedIndex((selected + 1) % suggestionsCount);
-      e.preventDefault();
-      e.stopPropagation();
-    } else if (e.code === "ArrowUp") {
-      setSelectedIndex((selected - 1 + suggestionsCount) % suggestionsCount);
-      e.preventDefault();
-      e.stopPropagation();
-    }
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -95,26 +115,37 @@ export function useSuggestions<T>({
     const suggestions = suggestionsRef.current;
     const selected = selectedRef.current;
 
+    // Hide on Escape or horizontal arrows
     if (["Escape", "ArrowLeft", "ArrowRight"].includes(e.code)) {
       hide();
       return;
     }
 
-    if (["ArrowDown", "ArrowUp"].includes(e.code)) {
-      handleNavigation(e, selected, suggestions.length);
+    // Navigate down
+    if (e.code === "ArrowDown") {
+      setSelectedIndex((selected + 1) % suggestions.length);
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
 
+    // Navigate up
+    if (e.code === "ArrowUp") {
+      setSelectedIndex((selected - 1 + suggestions.length) % suggestions.length);
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
+    // Accept suggestion
     if (["Enter", "Tab"].includes(e.code)) {
       handleAutocomplete(suggestions[selected]);
       e.preventDefault();
-      e.stopImmediatePropagation();
+      e.stopPropagation();
     }
   };
 
   const handleInput = () => {
-    if (isProcessingRef.current) return;
-
     const editor = editorRef.current;
     if (!editor) return;
 
@@ -124,29 +155,31 @@ export function useSuggestions<T>({
     const isActive = word.startsWith(triggerChar) && currentChar !== triggerChar;
 
     if (isActive) {
-      const coords = getCaretCoordinates(editor, index);
-      coords.top -= editor.scrollTop;
-      setPosition(coords);
+      const caretCoordinates = getCaretCoordinates(editor, index);
+      caretCoordinates.top -= editor.scrollTop;
+      setPosition(caretCoordinates);
     } else {
       hide();
     }
   };
 
+  // Register event listeners
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
 
-    const handlers = { click: hide, blur: hide, keydown: handleKeyDown, input: handleInput };
-    Object.entries(handlers).forEach(([event, handler]) => {
-      editor.addEventListener(event, handler as EventListener);
-    });
+    editor.addEventListener("click", hide);
+    editor.addEventListener("blur", hide);
+    editor.addEventListener("keydown", handleKeyDown);
+    editor.addEventListener("input", handleInput);
 
     return () => {
-      Object.entries(handlers).forEach(([event, handler]) => {
-        editor.removeEventListener(event, handler as EventListener);
-      });
+      editor.removeEventListener("click", hide);
+      editor.removeEventListener("blur", hide);
+      editor.removeEventListener("keydown", handleKeyDown);
+      editor.removeEventListener("input", handleInput);
     };
-  }, []);
+  }, []); // Empty deps - editor ref is stable, handlers use refs for fresh values
 
   return {
     position,

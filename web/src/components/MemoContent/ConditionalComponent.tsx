@@ -1,22 +1,22 @@
-import type { Element } from "hast";
 import React from "react";
-import { isTagElement, isTaskListItemElement } from "@/types/markdown";
 
 /**
- * Creates a conditional component that renders different components
- * based on AST node type detection
+ * Creates a conditional component wrapper that checks AST node properties
+ * before deciding which component to render.
  *
- * @param CustomComponent - Custom component to render when condition matches
- * @param DefaultComponent - Default component/element to render otherwise
- * @param condition - Function to test AST node
- * @returns Conditional wrapper component
+ * This is more efficient than having every component check its own props,
+ * and allows us to use specific HTML element types as defaults.
+ *
+ * @param CustomComponent - Component to render when condition is met
+ * @param DefaultComponent - Component/element to render otherwise
+ * @param condition - Function to check if node matches custom component criteria
  */
-export const createConditionalComponent = <P extends Record<string, unknown>>(
+export const createConditionalComponent = <P extends Record<string, any>>(
   CustomComponent: React.ComponentType<P>,
   DefaultComponent: React.ComponentType<P> | keyof JSX.IntrinsicElements,
-  condition: (node: Element) => boolean,
+  condition: (node: any) => boolean,
 ) => {
-  return (props: P & { node?: Element }) => {
+  return (props: P & { node?: any }) => {
     const { node, ...restProps } = props;
 
     // Check AST node to determine which component to use
@@ -32,5 +32,23 @@ export const createConditionalComponent = <P extends Record<string, unknown>>(
   };
 };
 
-// Re-export type guards for convenience
-export { isTagElement as isTagNode, isTaskListItemElement as isTaskListItemNode };
+/**
+ * Condition checkers for AST node types
+ *
+ * These check the original MDAST node type preserved during transformation:
+ * - First checks node.data.mdastType (preserved by remarkPreserveType plugin)
+ * - Falls back to checking HAST properties/className for compatibility
+ */
+export const isTagNode = (node: any): boolean => {
+  // Check preserved mdast type first
+  if (node?.data?.mdastType === "tagNode") {
+    return true;
+  }
+  // Fallback: check hast properties
+  return node?.properties?.className?.includes?.("tag") || false;
+};
+
+export const isTaskListItemNode = (node: any): boolean => {
+  // Task list checkboxes are standard GFM - check element type
+  return node?.properties?.type === "checkbox" || false;
+};

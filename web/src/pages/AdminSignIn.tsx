@@ -1,9 +1,10 @@
+import { observer } from "mobx-react-lite";
 import AuthFooter from "@/components/AuthFooter";
 import PasswordSignInForm from "@/components/PasswordSignInForm";
-import { useInstance } from "@/contexts/InstanceContext";
+import { instanceStore } from "@/store";
 
-const AdminSignIn = () => {
-  const { generalSetting: instanceGeneralSetting } = useInstance();
+const AdminSignIn = observer(() => {
+  const instanceGeneralSetting = instanceStore.state.generalSetting;
 
   return (
     <div className="py-4 sm:py-8 w-80 max-w-full min-h-svh mx-auto flex flex-col justify-start items-center">
@@ -18,6 +19,6 @@ const AdminSignIn = () => {
       <AuthFooter />
     </div>
   );
-};
+});
 
 export default AdminSignIn;

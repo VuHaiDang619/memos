@@ -5,7 +5,6 @@ import { findNearestMatchedLanguage } from "./utils/i18n";
 
 export const locales = orderBy([
   "ar",
-  "ca",
   "cs",
   "de",
   "en",
@@ -13,7 +12,6 @@ export const locales = orderBy([
   "es",
   "fa",
   "fr",
-  "gl",
   "hi",
   "hr",
   "hu",
@@ -51,7 +49,7 @@ const LazyImportPlugin: BackendModule = {
   read: function (language, _, callback) {
     const matchedLanguage = findNearestMatchedLanguage(language);
     import(`./locales/${matchedLanguage}.json`)
-      .then((translation: Record<string, unknown>) => {
+      .then((translation: any) => {
         callback(null, translation);
       })
       .catch(() => {

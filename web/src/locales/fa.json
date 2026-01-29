@@ -226,6 +226,21 @@
       "title": "توکن‌های دسترسی",
       "token": "توکن"
     },
+    "user-sessions-section": {
+      "title": "نشست‌های فعال",
+      "description": "لیست تمام نشست‌های فعال حساب شما. نشست‌ها به طور خودکار دو هفته پس از آخرین فعالیت منقضی می‌شوند. می‌توانید هر نشستی به جز نشست فعلی را لغو کنید.",
+      "device": "دستگاه",
+      "location": "مکان",
+      "last-active": "آخرین فعالیت",
+      "expires": "منقضی می‌شود",
+      "current": "فعلی",
+      "never": "هرگز",
+      "session-revocation": "آیا از لغو نشست {{sessionId}} اطمینان دارید؟ باید دوباره در آن دستگاه وارد شوید.",
+      "session-revoked": "نشست با موفقیت لغو شد",
+      "revoke-session": "لغو نشست",
+      "cannot-revoke-current": "نشست فعلی را نمی‌توان لغو کرد",
+      "no-sessions": "نشست فعالی یافت نشد"
+    },
     "account-section": {
       "change-password": "تغییر گذرواژه",
       "email-note": "اختیاری",
@@ -254,6 +269,7 @@
     "memo-related-settings": {
       "content-lenght-limit": "محدودیت طول محتوا (بایت)",
       "enable-blur-nsfw-content": "فعال‌سازی تار کردن محتوای حساس (NSFW)",
+      "enable-link-preview": "فعال‌سازی پیش‌نمایش لینک",
       "enable-memo-comments": "فعال‌سازی نظرات یادداشت",
       "enable-memo-location": "فعال‌سازی موقعیت یادداشت",
       "reactions": "واکنش‌ها",
@@ -339,6 +355,7 @@
         "locale": "زبان سرور",
         "title": "سفارشی‌سازی سرور"
       },
+      "disable-markdown-shortcuts-in-editor": "غیرفعال‌سازی میانبرهای Markdown در ویرایشگر",
       "disable-password-login": "غیرفعال‌سازی ورود با گذرواژه",
       "disable-password-login-final-warning": "لطفاً اگر مطمئن هستید \"CONFIRM\" را وارد کنید.",
       "disable-password-login-warning": "این کار ورود با گذرواژه را برای همه کاربران غیرفعال می‌کند. اگر ارائه‌دهندگان هویت شما از کار بیفتند، بدون بازگرداندن این تنظیم در پایگاه داده، ورود ممکن نیست. هنگام حذف ارائه‌دهنده هویت دقت کنید.",

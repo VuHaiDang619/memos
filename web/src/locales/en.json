@@ -26,7 +26,6 @@
     "avatar": "Avatar",
     "basic": "Basic",
     "beta": "Beta",
-    "calendar": "Calendar",
     "cancel": "Cancel",
     "change": "Change",
     "clear": "Clear",
@@ -57,7 +56,6 @@
     "layout": "Layout",
     "learn-more": "Learn more",
     "link": "Link",
-    "map": "Map",
     "mark": "Mark",
     "memo": "Memo",
     "memos": "Memos",
@@ -95,7 +93,6 @@
     "statistics": "Statistics",
     "tags": "Tags",
     "title": "Title",
-    "today": "Today",
     "tree-mode": "Tree mode",
     "type": "Type",
     "unpin": "Unpin",
@@ -121,11 +118,9 @@
     "add-your-comment-here": "Add your comment here...",
     "any-thoughts": "Any thoughts...",
     "save": "Save",
-    "saving": "Saving...",
     "no-changes-detected": "No changes detected",
     "focus-mode": "Focus Mode",
-    "exit-focus-mode": "Exit Focus Mode",
-    "slash-commands": "Type `/` for commands"
+    "exit-focus-mode": "Exit Focus Mode"
   },
   "filters": {
     "has-code": "hasCode",
@@ -275,6 +270,23 @@
       "title": "Access Tokens",
       "token": "Token"
     },
+    "user-sessions-section": {
+      "title": "Active Sessions",
+      "description": "A list of all active sessions for your account. Sessions automatically expire 2 weeks after the last activity. You can revoke any session except the current one.",
+      "device": "Device",
+      "location": "Location",
+      "last-active": "Last Active",
+      "expires": "Expires",
+      "current": "Current",
+      "never": "Never",
+      "session-revocation": "Are you sure you want to revoke session `{{sessionId}}`?",
+      "session-revocation-description": "You will need to sign in again on that device.",
+      "session-revoked": "Session revoked successfully",
+      "revoke-session": "Revoke session",
+      "revoke-session-button": "Revoke",
+      "cannot-revoke-current": "Cannot revoke current session",
+      "no-sessions": "No active sessions found"
+    },
     "account-section": {
       "change-password": "Change password",
       "email-note": "Optional",
@@ -308,6 +320,7 @@
     "memo-related-settings": {
       "content-lenght-limit": "Content length limit (Byte)",
       "enable-blur-nsfw-content": "Enable sensitive content (NSFW) blurring",
+      "enable-link-preview": "Enable link preview",
       "enable-memo-comments": "Enable memo comments",
       "enable-memo-location": "Enable memo location",
       "reactions": "Reactions",
@@ -397,6 +410,7 @@
         "locale": "Server Locale",
         "title": "Customize Server"
       },
+      "disable-markdown-shortcuts-in-editor": "Disable Markdown shortcuts in editor",
       "disable-password-login": "Disable password login",
       "disable-password-login-final-warning": "Please type `CONFIRM` if you know what you are doing.",
       "disable-password-login-warning": "This will disable password login for all users. It is not possible to log in without reverting this setting in the database if your configured identity providers fail. You’ll also have to be extra careful when removing an identity provider",

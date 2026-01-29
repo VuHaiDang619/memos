@@ -1,4 +1,1 @@
-export * from "./MonthCalendar";
-export * from "./types";
-export * from "./utils";
-export * from "./YearCalendar";
+export { ActivityCalendar as default } from "./ActivityCalendar";

@@ -1,40 +1,18 @@
-// Utilities for manipulating markdown strings using AST parsing
-// Uses mdast for accurate task detection that properly handles code blocks
+/**
+ * Utilities for manipulating markdown strings (GitHub-style approach)
+ *
+ * These functions modify the raw markdown text directly without parsing to AST.
+ * This is the same approach GitHub uses for task list updates.
+ */
 
-import type { ListItem } from "mdast";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
-import { visit } from "unist-util-visit";
-
-interface TaskInfo {
-  lineNumber: number;
-  checked: boolean;
-}
-
-// Extract all task list items from markdown using AST parsing
-// This correctly ignores task-like patterns inside code blocks
-function extractTasksFromAst(markdown: string): TaskInfo[] {
-  const tree = fromMarkdown(markdown, {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
-  });
-
-  const tasks: TaskInfo[] = [];
-
-  visit(tree, "listItem", (node: ListItem) => {
-    // Only process actual task list items (those with a checkbox)
-    if (typeof node.checked === "boolean" && node.position?.start.line) {
-      tasks.push({
-        lineNumber: node.position.start.line - 1, // Convert to 0-based
-        checked: node.checked,
-      });
-    }
-  });
-
-  return tasks;
-}
-
+/**
+ * Toggle a task checkbox at a specific line number
+ *
+ * @param markdown - The full markdown content
+ * @param lineNumber - Zero-based line number
+ * @param checked - New checked state
+ * @returns Updated markdown string
+ */
 export function toggleTaskAtLine(markdown: string, lineNumber: number, checked: boolean): string {
   const lines = markdown.split("\n");
 
@@ -49,6 +27,7 @@ export function toggleTaskAtLine(markdown: string, lineNumber: number, checked: 
   const match = line.match(taskPattern);
 
   if (!match) {
+    // Not a task list item
     return markdown;
   }
 
@@ -59,51 +38,94 @@ export function toggleTaskAtLine(markdown: string, lineNumber: number, checked: 
   return lines.join("\n");
 }
 
+/**
+ * Toggle a task checkbox by its index (nth task in the document)
+ *
+ * @param markdown - The full markdown content
+ * @param taskIndex - Zero-based index of the task (0 = first task, 1 = second task, etc.)
+ * @param checked - New checked state
+ * @returns Updated markdown string
+ */
 export function toggleTaskAtIndex(markdown: string, taskIndex: number, checked: boolean): string {
-  const tasks = extractTasksFromAst(markdown);
+  const lines = markdown.split("\n");
+  const taskPattern = /^(\s*[-*+]\s+)\[([ xX])\](\s+.*)$/;
 
-  if (taskIndex < 0 || taskIndex >= tasks.length) {
-    return markdown;
+  let currentTaskIndex = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const match = line.match(taskPattern);
+
+    if (match) {
+      if (currentTaskIndex === taskIndex) {
+        const [, prefix, , suffix] = match;
+        const newCheckmark = checked ? "x" : " ";
+        lines[i] = `${prefix}[${newCheckmark}]${suffix}`;
+        break;
+      }
+      currentTaskIndex++;
+    }
   }
 
-  const task = tasks[taskIndex];
-  return toggleTaskAtLine(markdown, task.lineNumber, checked);
+  return lines.join("\n");
 }
 
+/**
+ * Remove all completed tasks from markdown
+ *
+ * @param markdown - The full markdown content
+ * @returns Markdown with completed tasks removed
+ */
 export function removeCompletedTasks(markdown: string): string {
-  const tasks = extractTasksFromAst(markdown);
-  const completedLineNumbers = new Set(tasks.filter((t) => t.checked).map((t) => t.lineNumber));
-
-  if (completedLineNumbers.size === 0) {
-    return markdown;
-  }
-
   const lines = markdown.split("\n");
+  const completedTaskPattern = /^(\s*[-*+]\s+)\[([xX])\](\s+.*)$/;
   const result: string[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    if (completedLineNumbers.has(i)) {
+    const line = lines[i];
+
+    // Skip completed tasks
+    if (completedTaskPattern.test(line)) {
       // Also skip the following line if it's empty (preserve spacing)
       if (i + 1 < lines.length && lines[i + 1].trim() === "") {
-        i++;
+        i++; // Skip next line
       }
       continue;
     }
-    result.push(lines[i]);
+
+    result.push(line);
   }
 
   return result.join("\n");
 }
 
+/**
+ * Count tasks in markdown
+ *
+ * @param markdown - The full markdown content
+ * @returns Object with task counts
+ */
 export function countTasks(markdown: string): {
   total: number;
   completed: number;
   incomplete: number;
 } {
-  const tasks = extractTasksFromAst(markdown);
+  const lines = markdown.split("\n");
+  const taskPattern = /^(\s*[-*+]\s+)\[([ xX])\](\s+.*)$/;
 
-  const total = tasks.length;
-  const completed = tasks.filter((t) => t.checked).length;
+  let total = 0;
+  let completed = 0;
+
+  for (const line of lines) {
+    const match = line.match(taskPattern);
+    if (match) {
+      total++;
+      const checkmark = match[2];
+      if (checkmark.toLowerCase() === "x") {
+        completed++;
+      }
+    }
+  }
 
   return {
     total,
@@ -112,21 +134,48 @@ export function countTasks(markdown: string): {
   };
 }
 
+/**
+ * Check if markdown has any completed tasks
+ *
+ * @param markdown - The full markdown content
+ * @returns True if there are completed tasks
+ */
 export function hasCompletedTasks(markdown: string): boolean {
-  const tasks = extractTasksFromAst(markdown);
-  return tasks.some((t) => t.checked);
+  const completedTaskPattern = /^(\s*[-*+]\s+)\[([xX])\](\s+.*)$/m;
+  return completedTaskPattern.test(markdown);
 }
 
+/**
+ * Get the line number of the nth task
+ *
+ * @param markdown - The full markdown content
+ * @param taskIndex - Zero-based task index
+ * @returns Line number, or -1 if not found
+ */
 export function getTaskLineNumber(markdown: string, taskIndex: number): number {
-  const tasks = extractTasksFromAst(markdown);
+  const lines = markdown.split("\n");
+  const taskPattern = /^(\s*[-*+]\s+)\[([ xX])\](\s+.*)$/;
 
-  if (taskIndex < 0 || taskIndex >= tasks.length) {
-    return -1;
+  let currentTaskIndex = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    if (taskPattern.test(lines[i])) {
+      if (currentTaskIndex === taskIndex) {
+        return i;
+      }
+      currentTaskIndex++;
+    }
   }
 
-  return tasks[taskIndex].lineNumber;
+  return -1;
 }
 
+/**
+ * Extract all task items with their metadata
+ *
+ * @param markdown - The full markdown content
+ * @returns Array of task metadata
+ */
 export interface TaskItem {
   lineNumber: number;
   taskIndex: number;
@@ -136,37 +185,27 @@ export interface TaskItem {
 }
 
 export function extractTasks(markdown: string): TaskItem[] {
-  const tree = fromMarkdown(markdown, {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
-  });
-
   const lines = markdown.split("\n");
+  const taskPattern = /^(\s*)([-*+]\s+)\[([ xX])\](\s+.*)$/;
   const tasks: TaskItem[] = [];
+
   let taskIndex = 0;
 
-  visit(tree, "listItem", (node: ListItem) => {
-    if (typeof node.checked === "boolean" && node.position?.start.line) {
-      const lineNumber = node.position.start.line - 1;
-      const line = lines[lineNumber];
+  for (let lineNumber = 0; lineNumber < lines.length; lineNumber++) {
+    const line = lines[lineNumber];
+    const match = line.match(taskPattern);
 
-      // Extract indentation
-      const indentMatch = line.match(/^(\s*)/);
-      const indentation = indentMatch ? indentMatch[1].length : 0;
-
-      // Extract content (text after the checkbox)
-      const contentMatch = line.match(/^\s*[-*+]\s+\[[ xX]\]\s+(.*)/);
-      const content = contentMatch ? contentMatch[1] : "";
-
+    if (match) {
+      const [, indentStr, , checkmark, content] = match;
       tasks.push({
         lineNumber,
         taskIndex: taskIndex++,
-        checked: node.checked,
-        content,
-        indentation,
+        checked: checkmark.toLowerCase() === "x",
+        content: content.trim(),
+        indentation: indentStr.length,
       });
     }
-  });
+  }
 
   return tasks;
 }

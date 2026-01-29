@@ -1,51 +1,48 @@
 import { memo } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { DEFAULT_CELL_SIZE, SMALL_CELL_SIZE } from "./constants";
-import type { CalendarDayCell, CalendarSize } from "./types";
+import type { CalendarDayCell } from "./types";
 import { getCellIntensityClass } from "./utils";
 
-export interface CalendarCellProps {
+interface CalendarCellProps {
   day: CalendarDayCell;
   maxCount: number;
   tooltipText: string;
   onClick?: (date: string) => void;
-  size?: CalendarSize;
 }
 
 export const CalendarCell = memo((props: CalendarCellProps) => {
-  const { day, maxCount, tooltipText, onClick, size = "default" } = props;
+  const { day, maxCount, tooltipText, onClick } = props;
 
   const handleClick = () => {
-    if (day.count > 0 && onClick) {
+    if (onClick && day.isCurrentMonth) {
       onClick(day.date);
     }
   };
 
-  const sizeConfig = size === "small" ? SMALL_CELL_SIZE : DEFAULT_CELL_SIZE;
-  const smallExtraClasses = size === "small" ? `${SMALL_CELL_SIZE.dimensions} min-h-0` : "";
-
-  const baseClasses = cn(
-    "aspect-square w-full flex items-center justify-center text-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 select-none",
-    sizeConfig.font,
-    sizeConfig.borderRadius,
-    smallExtraClasses,
-  );
-  const isInteractive = Boolean(onClick && day.count > 0);
+  const baseClasses =
+    "w-full h-7 rounded-md border text-xs flex items-center justify-center text-center transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-1 focus-visible:ring-offset-background select-none";
+  const isInteractive = Boolean(onClick && day.isCurrentMonth);
   const ariaLabel = day.isSelected ? `${tooltipText} (selected)` : tooltipText;
 
   if (!day.isCurrentMonth) {
-    return <div className={cn(baseClasses, "text-muted-foreground/30 bg-transparent cursor-default")}>{day.label}</div>;
+    return (
+      <div className={cn(baseClasses, "border-transparent text-muted-foreground/60 bg-transparent pointer-events-none opacity-80")}>
+        {day.label}
+      </div>
+    );
   }
 
   const intensityClass = getCellIntensityClass(day, maxCount);
 
   const buttonClasses = cn(
     baseClasses,
+    "border-transparent text-muted-foreground",
+    day.isToday && "border-border",
+    day.isSelected && "border-border font-medium",
+    day.isWeekend && "text-muted-foreground/80",
     intensityClass,
-    day.isToday && "ring-2 ring-primary/30 ring-offset-1 font-semibold z-10",
-    day.isSelected && "ring-2 ring-primary ring-offset-1 font-bold z-10",
-    isInteractive ? "cursor-pointer hover:scale-110 hover:shadow-md hover:z-20" : "cursor-default",
+    isInteractive ? "cursor-pointer hover:scale-105" : "cursor-default",
   );
 
   const button = (
@@ -62,9 +59,7 @@ export const CalendarCell = memo((props: CalendarCellProps) => {
     </button>
   );
 
-  const shouldShowTooltip = tooltipText && day.count > 0;
-
-  if (!shouldShowTooltip) {
+  if (!tooltipText) {
     return button;
   }
 

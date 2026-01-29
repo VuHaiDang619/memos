@@ -1,12 +1,10 @@
-import { create } from "@bufbuild/protobuf";
+import { observer } from "mobx-react-lite";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useAuth } from "@/contexts/AuthContext";
-import { useUpdateUserGeneralSetting } from "@/hooks/useUserQueries";
-import { Visibility } from "@/types/proto/api/v1/memo_service_pb";
-import { UserSetting_GeneralSetting, UserSetting_GeneralSettingSchema } from "@/types/proto/api/v1/user_service_pb";
-import { loadLocale, useTranslate } from "@/utils/i18n";
+import { instanceStore, userStore } from "@/store";
+import { Visibility } from "@/types/proto/api/v1/memo_service";
+import { UserSetting_GeneralSetting } from "@/types/proto/api/v1/user_service";
+import { useTranslate } from "@/utils/i18n";
 import { convertVisibilityFromString, convertVisibilityToString } from "@/utils/memo";
-import { loadTheme } from "@/utils/theme";
 import LocaleSelect from "../LocaleSelect";
 import ThemeSelect from "../ThemeSelect";
 import VisibilityIcon from "../VisibilityIcon";
@@ -15,58 +13,34 @@ import SettingRow from "./SettingRow";
 import SettingSection from "./SettingSection";
 import WebhookSection from "./WebhookSection";
 
-const PreferencesSection = () => {
+const PreferencesSection = observer(() => {
   const t = useTranslate();
-  const { currentUser, userGeneralSetting: generalSetting, refetchSettings } = useAuth();
-  const { mutate: updateUserGeneralSetting } = useUpdateUserGeneralSetting(currentUser?.name);
+  const generalSetting = userStore.state.userGeneralSetting;
 
   const handleLocaleSelectChange = async (locale: Locale) => {
-    // Apply locale immediately for instant UI feedback and persist to localStorage
-    loadLocale(locale);
+    // Update instance store immediately for instant UI feedback
+    instanceStore.state.setPartial({ locale });
     // Persist to user settings
-    updateUserGeneralSetting(
-      { generalSetting: { locale }, updateMask: ["locale"] },
-      {
-        onSuccess: () => {
-          refetchSettings();
-        },
-      },
-    );
+    await userStore.updateUserGeneralSetting({ locale }, ["locale"]);
   };
 
-  const handleDefaultMemoVisibilityChanged = (value: string) => {
-    updateUserGeneralSetting(
-      { generalSetting: { memoVisibility: value }, updateMask: ["memo_visibility"] },
-      {
-        onSuccess: () => {
-          refetchSettings();
-        },
-      },
-    );
+  const handleDefaultMemoVisibilityChanged = async (value: string) => {
+    await userStore.updateUserGeneralSetting({ memoVisibility: value }, ["memoVisibility"]);
   };
 
   const handleThemeChange = async (theme: string) => {
-    // Apply theme immediately for instant UI feedback
-    loadTheme(theme);
+    // Update instance store immediately for instant UI feedback
+    instanceStore.state.setPartial({ theme });
     // Persist to user settings
-    updateUserGeneralSetting(
-      { generalSetting: { theme }, updateMask: ["theme"] },
-      {
-        onSuccess: () => {
-          refetchSettings();
-        },
-      },
-    );
+    await userStore.updateUserGeneralSetting({ theme }, ["theme"]);
   };
 
   // Provide default values if setting is not loaded yet
-  const setting: UserSetting_GeneralSetting =
-    generalSetting ||
-    create(UserSetting_GeneralSettingSchema, {
-      locale: "en",
-      memoVisibility: "PRIVATE",
-      theme: "system",
-    });
+  const setting: UserSetting_GeneralSetting = generalSetting || {
+    locale: "en",
+    memoVisibility: "PRIVATE",
+    theme: "system",
+  };
 
   return (
     <SettingSection>
@@ -82,7 +56,7 @@ const PreferencesSection = () => {
 
       <SettingGroup title={t("setting.preference")} showSeparator>
         <SettingRow label={t("setting.preference-section.default-memo-visibility")}>
-          <Select value={setting.memoVisibility || "PRIVATE"} onValueChange={handleDefaultMemoVisibilityChanged}>
+          <Select value={setting.memoVisibility} onValueChange={handleDefaultMemoVisibilityChanged}>
             <SelectTrigger className="min-w-fit">
               <div className="flex items-center gap-2">
                 <VisibilityIcon visibility={convertVisibilityFromString(setting.memoVisibility)} />
@@ -107,6 +81,6 @@ const PreferencesSection = () => {
       </SettingGroup>
     </SettingSection>
   );
-};
+});
 
 export default PreferencesSection;

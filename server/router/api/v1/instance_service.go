@@ -3,7 +3,6 @@ package v1
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	"github.com/pkg/errors"
 	"google.golang.org/grpc/codes"
@@ -16,16 +15,17 @@ import (
 
 // GetInstanceProfile returns the instance profile.
 func (s *APIV1Service) GetInstanceProfile(ctx context.Context, _ *v1pb.GetInstanceProfileRequest) (*v1pb.InstanceProfile, error) {
+	instanceProfile := &v1pb.InstanceProfile{
+		Version:     s.Profile.Version,
+		Mode:        s.Profile.Mode,
+		InstanceUrl: s.Profile.InstanceURL,
+	}
 	owner, err := s.GetInstanceOwner(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to get instance owner: %v", err)
 	}
-
-	instanceProfile := &v1pb.InstanceProfile{
-		Version:     s.Profile.Version,
-		Demo:        s.Profile.Demo,
-		InstanceUrl: s.Profile.InstanceURL,
-		Initialized: owner != nil,
+	if owner != nil {
+		instanceProfile.Owner = owner.Name
 	}
 	return instanceProfile, nil
 }
@@ -64,16 +64,13 @@ func (s *APIV1Service) GetInstanceSetting(ctx context.Context, request *v1pb.Get
 		return nil, status.Errorf(codes.NotFound, "instance setting not found")
 	}
 
-	// For storage setting, only admin can get it.
+	// For storage setting, only host can get it.
 	if instanceSetting.Key == storepb.InstanceSettingKey_STORAGE {
-		user, err := s.fetchCurrentUser(ctx)
+		user, err := s.GetCurrentUser(ctx)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to get current user: %v", err)
 		}
-		if user == nil {
-			return nil, status.Errorf(codes.Unauthenticated, "user not authenticated")
-		}
-		if user.Role != store.RoleAdmin {
+		if user == nil || user.Role != store.RoleHost {
 			return nil, status.Errorf(codes.PermissionDenied, "permission denied")
 		}
 	}
@@ -82,14 +79,14 @@ func (s *APIV1Service) GetInstanceSetting(ctx context.Context, request *v1pb.Get
 }
 
 func (s *APIV1Service) UpdateInstanceSetting(ctx context.Context, request *v1pb.UpdateInstanceSettingRequest) (*v1pb.InstanceSetting, error) {
-	user, err := s.fetchCurrentUser(ctx)
+	user, err := s.GetCurrentUser(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to get current user: %v", err)
 	}
 	if user == nil {
 		return nil, status.Errorf(codes.Unauthenticated, "user not authenticated")
 	}
-	if user.Role != store.RoleAdmin {
+	if user.Role != store.RoleHost {
 		return nil, status.Errorf(codes.PermissionDenied, "permission denied")
 	}
 
@@ -157,8 +154,14 @@ func convertInstanceGeneralSettingFromStore(setting *storepb.InstanceGeneralSett
 	if setting == nil {
 		return nil
 	}
+	// Backfill theme if empty
+	theme := setting.Theme
+	if theme == "" {
+		theme = "default"
+	}
 
 	generalSetting := &v1pb.InstanceSetting_GeneralSetting{
+		Theme:                    theme,
 		DisallowUserRegistration: setting.DisallowUserRegistration,
 		DisallowPasswordAuth:     setting.DisallowPasswordAuth,
 		AdditionalScript:         setting.AdditionalScript,
@@ -172,6 +175,7 @@ func convertInstanceGeneralSettingFromStore(setting *storepb.InstanceGeneralSett
 			Title:       setting.CustomProfile.Title,
 			Description: setting.CustomProfile.Description,
 			LogoUrl:     setting.CustomProfile.LogoUrl,
+			Locale:      setting.CustomProfile.Locale,
 		}
 	}
 	return generalSetting
@@ -182,6 +186,7 @@ func convertInstanceGeneralSettingToStore(setting *v1pb.InstanceSetting_GeneralS
 		return nil
 	}
 	generalSetting := &storepb.InstanceGeneralSetting{
+		Theme:                    setting.Theme,
 		DisallowUserRegistration: setting.DisallowUserRegistration,
 		DisallowPasswordAuth:     setting.DisallowPasswordAuth,
 		AdditionalScript:         setting.AdditionalScript,
@@ -195,6 +200,7 @@ func convertInstanceGeneralSettingToStore(setting *v1pb.InstanceSetting_GeneralS
 			Title:       setting.CustomProfile.Title,
 			Description: setting.CustomProfile.Description,
 			LogoUrl:     setting.CustomProfile.LogoUrl,
+			Locale:      setting.CustomProfile.Locale,
 		}
 	}
 	return generalSetting
@@ -253,7 +259,11 @@ func convertInstanceMemoRelatedSettingFromStore(setting *storepb.InstanceMemoRel
 		DisplayWithUpdateTime:    setting.DisplayWithUpdateTime,
 		ContentLengthLimit:       setting.ContentLengthLimit,
 		EnableDoubleClickEdit:    setting.EnableDoubleClickEdit,
+		EnableLinkPreview:        setting.EnableLinkPreview,
 		Reactions:                setting.Reactions,
+		DisableMarkdownShortcuts: setting.DisableMarkdownShortcuts,
+		EnableBlurNsfwContent:    setting.EnableBlurNsfwContent,
+		NsfwTags:                 setting.NsfwTags,
 	}
 }
 
@@ -266,36 +276,24 @@ func convertInstanceMemoRelatedSettingToStore(setting *v1pb.InstanceSetting_Memo
 		DisplayWithUpdateTime:    setting.DisplayWithUpdateTime,
 		ContentLengthLimit:       setting.ContentLengthLimit,
 		EnableDoubleClickEdit:    setting.EnableDoubleClickEdit,
+		EnableLinkPreview:        setting.EnableLinkPreview,
 		Reactions:                setting.Reactions,
+		DisableMarkdownShortcuts: setting.DisableMarkdownShortcuts,
+		EnableBlurNsfwContent:    setting.EnableBlurNsfwContent,
+		NsfwTags:                 setting.NsfwTags,
 	}
 }
 
-var (
-	ownerCache      *v1pb.User
-	ownerCacheMutex sync.RWMutex
-)
+var ownerCache *v1pb.User
 
 func (s *APIV1Service) GetInstanceOwner(ctx context.Context) (*v1pb.User, error) {
-	// Try read lock first for cache hit
-	ownerCacheMutex.RLock()
-	if ownerCache != nil {
-		defer ownerCacheMutex.RUnlock()
-		return ownerCache, nil
-	}
-	ownerCacheMutex.RUnlock()
-
-	// Upgrade to write lock to populate cache
-	ownerCacheMutex.Lock()
-	defer ownerCacheMutex.Unlock()
-
-	// Double-check after acquiring write lock
 	if ownerCache != nil {
 		return ownerCache, nil
 	}
 
-	adminUserType := store.RoleAdmin
+	hostUserType := store.RoleHost
 	user, err := s.Store.GetUser(ctx, &store.FindUser{
-		Role: &adminUserType,
+		Role: &hostUserType,
 	})
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to find owner")
@@ -306,12 +304,4 @@ func (s *APIV1Service) GetInstanceOwner(ctx context.Context) (*v1pb.User, error)
 
 	ownerCache = convertUserFromStore(user)
 	return ownerCache, nil
-}
-
-// ClearInstanceOwnerCache clears the cached instance owner.
-// This should be called when an admin user is created or when the owner changes.
-func (*APIV1Service) ClearInstanceOwnerCache() {
-	ownerCacheMutex.Lock()
-	defer ownerCacheMutex.Unlock()
-	ownerCache = nil
 }

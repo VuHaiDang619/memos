@@ -1,3 +1,9 @@
+-- migration_history
+CREATE TABLE `migration_history` (
+  `version` VARCHAR(256) NOT NULL PRIMARY KEY,
+  `created_ts` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- system_setting
 CREATE TABLE `system_setting` (
   `name` VARCHAR(256) NOT NULL PRIMARY KEY,
@@ -42,6 +48,14 @@ CREATE TABLE `memo` (
   `payload` JSON NOT NULL
 );
 
+-- memo_organizer
+CREATE TABLE `memo_organizer` (
+  `memo_id` INT NOT NULL,
+  `user_id` INT NOT NULL,
+  `pinned` INT NOT NULL DEFAULT '0',
+  UNIQUE(`memo_id`,`user_id`)
+);
+
 -- memo_relation
 CREATE TABLE `memo_relation` (
   `memo_id` INT NOT NULL,
@@ -50,8 +64,8 @@ CREATE TABLE `memo_relation` (
   UNIQUE(`memo_id`,`related_memo_id`,`type`)
 );
 
--- attachment
-CREATE TABLE `attachment` (
+-- resource
+CREATE TABLE `resource` (
   `id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   `uid` VARCHAR(256) NOT NULL UNIQUE,
   `creator_id` INT NOT NULL,

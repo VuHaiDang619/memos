@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"testing"
@@ -18,44 +19,63 @@ import (
 	"github.com/usememos/memos/store/db"
 )
 
-// NewTestingStore creates a new testing store with a fresh database.
-// Each test gets its own isolated database:
-//   - SQLite: new temp file per test
-//   - MySQL/PostgreSQL: new database per test in shared container
 func NewTestingStore(ctx context.Context, t *testing.T) *store.Store {
-	driver := getDriverFromEnv()
-	profile := getTestingProfileForDriver(t, driver)
+	profile := getTestingProfile(t)
 	dbDriver, err := db.NewDBDriver(profile)
 	if err != nil {
-		t.Fatalf("failed to create db driver: %v", err)
+		slog.Error("failed to create db driver", slog.String("error", err.Error()))
 	}
+	resetTestingDB(ctx, profile, dbDriver)
 
 	store := store.New(dbDriver, profile)
 	if err := store.Migrate(ctx); err != nil {
-		t.Fatalf("failed to migrate db: %v", err)
+		slog.Error("failed to migrate db", slog.String("error", err.Error()))
 	}
 	return store
 }
 
-// NewTestingStoreWithDSN creates a testing store connected to a specific DSN.
-// This is useful for testing migrations on existing data.
-func NewTestingStoreWithDSN(_ context.Context, t *testing.T, driver, dsn string) *store.Store {
-	profile := &profile.Profile{
-		Port:    getUnusedPort(),
-		Data:    t.TempDir(), // Dummy dir, DSN matters
-		DSN:     dsn,
-		Driver:  driver,
-		Version: version.GetCurrentVersion(),
+func resetTestingDB(ctx context.Context, profile *profile.Profile, dbDriver store.Driver) {
+	if profile.Driver == "mysql" {
+		_, err := dbDriver.GetDB().ExecContext(ctx, `
+		DROP TABLE IF EXISTS migration_history;
+		DROP TABLE IF EXISTS system_setting;
+		DROP TABLE IF EXISTS user;
+		DROP TABLE IF EXISTS user_setting;
+		DROP TABLE IF EXISTS memo;
+		DROP TABLE IF EXISTS memo_organizer;
+		DROP TABLE IF EXISTS memo_relation;
+		DROP TABLE IF EXISTS resource;
+		DROP TABLE IF EXISTS tag;
+		DROP TABLE IF EXISTS activity;
+		DROP TABLE IF EXISTS storage;
+		DROP TABLE IF EXISTS idp;
+		DROP TABLE IF EXISTS inbox;
+		DROP TABLE IF EXISTS reaction;`)
+		if err != nil {
+			slog.Error("failed to reset testing db", slog.String("error", err.Error()))
+			panic(err)
+		}
+	} else if profile.Driver == "postgres" {
+		_, err := dbDriver.GetDB().ExecContext(ctx, `
+		DROP TABLE IF EXISTS migration_history CASCADE;
+		DROP TABLE IF EXISTS system_setting CASCADE;
+		DROP TABLE IF EXISTS "user" CASCADE;
+		DROP TABLE IF EXISTS user_setting CASCADE;
+		DROP TABLE IF EXISTS memo CASCADE;
+		DROP TABLE IF EXISTS memo_organizer CASCADE;
+		DROP TABLE IF EXISTS memo_relation CASCADE;
+		DROP TABLE IF EXISTS resource CASCADE;
+		DROP TABLE IF EXISTS tag CASCADE;
+		DROP TABLE IF EXISTS activity CASCADE;
+		DROP TABLE IF EXISTS storage CASCADE;
+		DROP TABLE IF EXISTS idp CASCADE;
+		DROP TABLE IF EXISTS inbox CASCADE;
+		DROP TABLE IF EXISTS reaction CASCADE;`)
+		if err != nil {
+			slog.Error("failed to reset testing db", slog.String("error", err.Error()))
+			panic(err)
+		}
 	}
-	dbDriver, err := db.NewDBDriver(profile)
-	if err != nil {
-		t.Fatalf("failed to create db driver: %v", err)
-	}
-
-	store := store.New(dbDriver, profile)
-	// Do not run Migrate() automatically, as we might be testing pre-migration state
-	// or want to run it manually.
-	return store
 }
 
 func getUnusedPort() int {
@@ -71,34 +91,27 @@ func getUnusedPort() int {
 	return port
 }
 
-// getTestingProfileForDriver creates a testing profile for a specific driver.
-func getTestingProfileForDriver(t *testing.T, driver string) *profile.Profile {
-	// Attempt to load .env file if present (optional, for local development)
-	_ = godotenv.Load(".env")
+func getTestingProfile(t *testing.T) *profile.Profile {
+	if err := godotenv.Load(".env"); err != nil {
+		t.Log("failed to load .env file, but it's ok")
+	}
 
 	// Get a temporary directory for the test data.
 	dir := t.TempDir()
 	mode := "prod"
 	port := getUnusedPort()
-
-	var dsn string
-	switch driver {
-	case "sqlite":
+	driver := getDriverFromEnv()
+	dsn := os.Getenv("DSN")
+	if driver == "sqlite" {
 		dsn = fmt.Sprintf("%s/memos_%s.db", dir, mode)
-	case "mysql":
-		dsn = GetMySQLDSN(t)
-	case "postgres":
-		dsn = GetPostgresDSN(t)
-	default:
-		t.Fatalf("unsupported driver: %s", driver)
 	}
-
 	return &profile.Profile{
+		Mode:    mode,
 		Port:    port,
 		Data:    dir,
 		DSN:     dsn,
 		Driver:  driver,
-		Version: version.GetCurrentVersion(),
+		Version: version.GetCurrentVersion(mode),
 	}
 }
 

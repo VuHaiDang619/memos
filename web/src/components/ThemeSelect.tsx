@@ -1,6 +1,7 @@
-import { Monitor, Moon, MoonStar, Palette, Sun, Wallpaper } from "lucide-react";
+import { Monitor, Moon, Palette, Sun, Wallpaper } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { loadTheme, THEME_OPTIONS } from "@/utils/theme";
+import { instanceStore } from "@/store";
+import { THEME_OPTIONS } from "@/utils/theme";
 
 interface ThemeSelectProps {
   value?: string;
@@ -12,20 +13,18 @@ const THEME_ICONS: Record<string, JSX.Element> = {
   system: <Monitor className="w-4 h-4" />,
   default: <Sun className="w-4 h-4" />,
   "default-dark": <Moon className="w-4 h-4" />,
-  midnight: <MoonStar className="w-4 h-4" />,
   paper: <Palette className="w-4 h-4" />,
   whitewall: <Wallpaper className="w-4 h-4" />,
 };
 
 const ThemeSelect = ({ value, onValueChange, className }: ThemeSelectProps = {}) => {
-  const currentTheme = value || "system";
+  const currentTheme = value || instanceStore.state.theme || "system";
 
-  const handleThemeChange = (newTheme: string) => {
-    // Apply theme globally immediately
-    loadTheme(newTheme);
-    // Also notify parent component if callback is provided
+  const handleThemeChange = (newTheme: Theme) => {
     if (onValueChange) {
       onValueChange(newTheme);
+    } else {
+      instanceStore.setTheme(newTheme);
     }
   };
 

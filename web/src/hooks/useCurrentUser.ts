@@ -1,8 +1,7 @@
-import { useAuth } from "@/contexts/AuthContext";
+import { userStore } from "@/store";
 
 const useCurrentUser = () => {
-  const { currentUser } = useAuth();
-  return currentUser;
+  return userStore.state.userMapByName[userStore.state.currentUser || ""];
 };
 
 export default useCurrentUser;

@@ -25,7 +25,7 @@ var (
 		Short: `An open source, lightweight note-taking service. Easily capture and share your great thoughts.`,
 		Run: func(_ *cobra.Command, _ []string) {
 			instanceProfile := &profile.Profile{
-				Demo:        viper.GetBool("demo"),
+				Mode:        viper.GetString("mode"),
 				Addr:        viper.GetString("addr"),
 				Port:        viper.GetInt("port"),
 				UNIXSock:    viper.GetString("unix-sock"),
@@ -33,12 +33,10 @@ var (
 				Driver:      viper.GetString("driver"),
 				DSN:         viper.GetString("dsn"),
 				InstanceURL: viper.GetString("instance-url"),
+				Version:     version.GetCurrentVersion(viper.GetString("mode")),
 			}
-			instanceProfile.Version = version.GetCurrentVersion()
-
 			if err := instanceProfile.Validate(); err != nil {
-				slog.Error("failed to validate profile", "error", err)
-				return
+				panic(err)
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -73,7 +71,6 @@ var (
 				if err != http.ErrServerClosed {
 					slog.Error("failed to start server", "error", err)
 					cancel()
-					return
 				}
 			}
 
@@ -92,20 +89,22 @@ var (
 )
 
 func init() {
-	viper.SetDefault("demo", false)
-	viper.SetDefault("driver", "sqlite")
+	viper.SetDefault("mode", "dev")
+	viper.SetDefault("driver", "mysql")
 	viper.SetDefault("port", 8081)
+	// Default MySQL DSN so "go run ." works without flags (override with --dsn or MEMOS_DSN if needed).
+	viper.SetDefault("dsn", "root@tcp(127.0.0.1:3306)/memos?charset=utf8mb4&parseTime=true&loc=Local")
 
-	rootCmd.PersistentFlags().Bool("demo", false, "enable demo mode")
+	rootCmd.PersistentFlags().String("mode", "dev", `mode of server, can be "prod" or "dev" or "demo"`)
 	rootCmd.PersistentFlags().String("addr", "", "address of server")
 	rootCmd.PersistentFlags().Int("port", 8081, "port of server")
 	rootCmd.PersistentFlags().String("unix-sock", "", "path to the unix socket, overrides --addr and --port")
 	rootCmd.PersistentFlags().String("data", "", "data directory")
-	rootCmd.PersistentFlags().String("driver", "sqlite", "database driver")
-	rootCmd.PersistentFlags().String("dsn", "", "database source name(aka. DSN)")
+	rootCmd.PersistentFlags().String("driver", "mysql", "database driver (mysql)")
+	rootCmd.PersistentFlags().String("dsn", "root@tcp(127.0.0.1:3306)/memos?charset=utf8mb4&parseTime=true&loc=Local", "database source name (default: root@tcp(127.0.0.1:3306)/memos?charset=utf8mb4&parseTime=true&loc=Local)")
 	rootCmd.PersistentFlags().String("instance-url", "", "the url of your memos instance")
 
-	if err := viper.BindPFlag("demo", rootCmd.PersistentFlags().Lookup("demo")); err != nil {
+	if err := viper.BindPFlag("mode", rootCmd.PersistentFlags().Lookup("mode")); err != nil {
 		panic(err)
 	}
 	if err := viper.BindPFlag("addr", rootCmd.PersistentFlags().Lookup("addr")); err != nil {
@@ -132,12 +131,15 @@ func init() {
 
 	viper.SetEnvPrefix("memos")
 	viper.AutomaticEnv()
+	if err := viper.BindEnv("instance-url", "MEMOS_INSTANCE_URL"); err != nil {
+		panic(err)
+	}
 }
 
 func printGreetings(profile *profile.Profile) {
 	fmt.Printf("Memos %s started successfully!\n", profile.Version)
 
-	if profile.Demo {
+	if profile.IsDev() {
 		fmt.Fprint(os.Stderr, "Development mode is enabled\n")
 		if profile.DSN != "" {
 			fmt.Fprintf(os.Stderr, "Database: %s\n", profile.DSN)
@@ -147,6 +149,7 @@ func printGreetings(profile *profile.Profile) {
 	// Server information
 	fmt.Printf("Data directory: %s\n", profile.Data)
 	fmt.Printf("Database driver: %s\n", profile.Driver)
+	fmt.Printf("Mode: %s\n", profile.Mode)
 
 	// Connection information
 	if len(profile.UNIXSock) == 0 {
@@ -169,6 +172,6 @@ func printGreetings(profile *profile.Profile) {
 
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		os.Exit(1)
+		panic(err)
 	}
 }

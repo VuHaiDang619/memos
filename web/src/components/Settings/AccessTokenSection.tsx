@@ -1,70 +1,66 @@
-import { timestampDate } from "@bufbuild/protobuf/wkt";
 import copy from "copy-to-clipboard";
-import { PlusIcon, TrashIcon } from "lucide-react";
+import { ClipboardIcon, PlusIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "react-hot-toast";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
-import { userServiceClient } from "@/connect";
+import { userServiceClient } from "@/grpcweb";
 import useCurrentUser from "@/hooks/useCurrentUser";
 import { useDialog } from "@/hooks/useDialog";
-import { CreatePersonalAccessTokenResponse, PersonalAccessToken } from "@/types/proto/api/v1/user_service_pb";
+import { UserAccessToken } from "@/types/proto/api/v1/user_service";
 import { useTranslate } from "@/utils/i18n";
 import CreateAccessTokenDialog from "../CreateAccessTokenDialog";
 import SettingTable from "./SettingTable";
 
 const listAccessTokens = async (parent: string) => {
-  const { personalAccessTokens } = await userServiceClient.listPersonalAccessTokens({ parent });
-  return personalAccessTokens.sort(
-    (a, b) =>
-      ((b.createdAt ? timestampDate(b.createdAt) : undefined)?.getTime() ?? 0) -
-      ((a.createdAt ? timestampDate(a.createdAt) : undefined)?.getTime() ?? 0),
-  );
+  const { accessTokens } = await userServiceClient.listUserAccessTokens({ parent });
+  return accessTokens.sort((a, b) => (b.issuedAt?.getTime() ?? 0) - (a.issuedAt?.getTime() ?? 0));
 };
 
 const AccessTokenSection = () => {
   const t = useTranslate();
   const currentUser = useCurrentUser();
-  const [personalAccessTokens, setPersonalAccessTokens] = useState<PersonalAccessToken[]>([]);
+  const [userAccessTokens, setUserAccessTokens] = useState<UserAccessToken[]>([]);
   const createTokenDialog = useDialog();
-  const [deleteTarget, setDeleteTarget] = useState<PersonalAccessToken | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<UserAccessToken | undefined>(undefined);
 
   useEffect(() => {
-    listAccessTokens(currentUser?.name ?? "").then((tokens) => {
-      setPersonalAccessTokens(tokens);
+    listAccessTokens(currentUser.name).then((accessTokens) => {
+      setUserAccessTokens(accessTokens);
     });
   }, []);
 
-  const handleCreateAccessTokenDialogConfirm = async (response: CreatePersonalAccessTokenResponse) => {
-    const tokens = await listAccessTokens(currentUser?.name ?? "");
-    setPersonalAccessTokens(tokens);
-    // Copy the token to clipboard - this is the only time it will be shown
-    if (response.token) {
-      copy(response.token);
-      toast.success(t("setting.access-token-section.access-token-copied-to-clipboard"));
-    }
-    toast.success(
-      t("setting.access-token-section.create-dialog.access-token-created", {
-        description: response.personalAccessToken?.description ?? "",
-      }),
-    );
+  const handleCreateAccessTokenDialogConfirm = async (created: UserAccessToken) => {
+    const accessTokens = await listAccessTokens(currentUser.name);
+    setUserAccessTokens(accessTokens);
+    toast.success(t("setting.access-token-section.create-dialog.access-token-created", { description: created.description }));
   };
 
   const handleCreateToken = () => {
     createTokenDialog.open();
   };
 
-  const handleDeleteAccessToken = async (token: PersonalAccessToken) => {
-    setDeleteTarget(token);
+  const copyAccessToken = (accessToken: string) => {
+    copy(accessToken);
+    toast.success(t("setting.access-token-section.access-token-copied-to-clipboard"));
+  };
+
+  const handleDeleteAccessToken = async (userAccessToken: UserAccessToken) => {
+    setDeleteTarget(userAccessToken);
   };
 
   const confirmDeleteAccessToken = async () => {
     if (!deleteTarget) return;
     const { name: tokenName, description } = deleteTarget;
-    await userServiceClient.deletePersonalAccessToken({ name: tokenName });
-    setPersonalAccessTokens((prev) => prev.filter((token) => token.name !== tokenName));
+    await userServiceClient.deleteUserAccessToken({ name: tokenName });
+    // Filter by stable resource name to avoid ambiguity with duplicate token strings
+    setUserAccessTokens((prev) => prev.filter((token) => token.name !== tokenName));
     setDeleteTarget(undefined);
     toast.success(t("setting.access-token-section.access-token-deleted", { description }));
+  };
+
+  const getFormatedAccessToken = (accessToken: string) => {
+    return `${accessToken.slice(0, 4)}****${accessToken.slice(-4)}`;
   };
 
   return (
@@ -83,34 +79,45 @@ const AccessTokenSection = () => {
       <SettingTable
         columns={[
           {
-            key: "description",
-            header: t("common.description"),
-            render: (_, token: PersonalAccessToken) => <span className="text-foreground">{token.description}</span>,
+            key: "accessToken",
+            header: t("setting.access-token-section.token"),
+            render: (_, token: UserAccessToken) => (
+              <div className="flex items-center gap-1">
+                <span className="font-mono text-foreground">{getFormatedAccessToken(token.accessToken)}</span>
+                <Button variant="ghost" size="sm" onClick={() => copyAccessToken(token.accessToken)}>
+                  <ClipboardIcon className="w-4 h-auto text-muted-foreground" />
+                </Button>
+              </div>
+            ),
           },
           {
-            key: "createdAt",
+            key: "description",
+            header: t("common.description"),
+            render: (_, token: UserAccessToken) => <span className="text-foreground">{token.description}</span>,
+          },
+          {
+            key: "issuedAt",
             header: t("setting.access-token-section.create-dialog.created-at"),
-            render: (_, token: PersonalAccessToken) => (token.createdAt ? timestampDate(token.createdAt) : undefined)?.toLocaleString(),
+            render: (_, token: UserAccessToken) => token.issuedAt?.toLocaleString(),
           },
           {
             key: "expiresAt",
             header: t("setting.access-token-section.create-dialog.expires-at"),
-            render: (_, token: PersonalAccessToken) =>
-              (token.expiresAt ? timestampDate(token.expiresAt) : undefined)?.toLocaleString() ??
-              t("setting.access-token-section.create-dialog.duration-never"),
+            render: (_, token: UserAccessToken) =>
+              token.expiresAt?.toLocaleString() ?? t("setting.access-token-section.create-dialog.duration-never"),
           },
           {
             key: "actions",
             header: "",
             className: "text-right",
-            render: (_, token: PersonalAccessToken) => (
+            render: (_, token: UserAccessToken) => (
               <Button variant="ghost" size="sm" onClick={() => handleDeleteAccessToken(token)}>
                 <TrashIcon className="text-destructive w-4 h-auto" />
               </Button>
             ),
           },
         ]}
-        data={personalAccessTokens}
+        data={userAccessTokens}
         emptyMessage="No access tokens found"
         getRowKey={(token) => token.name}
       />

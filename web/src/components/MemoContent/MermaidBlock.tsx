@@ -1,31 +1,34 @@
 import mermaid from "mermaid";
+import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
-import { getThemeWithFallback, resolveTheme, setupSystemThemeListener } from "@/utils/theme";
-import { extractCodeContent } from "./utils";
+import { instanceStore, userStore } from "@/store";
+import { resolveTheme, setupSystemThemeListener } from "@/utils/theme";
 
 interface MermaidBlockProps {
   children?: React.ReactNode;
   className?: string;
 }
 
+/**
+ * Maps app theme to Mermaid theme
+ */
 const getMermaidTheme = (appTheme: string): "default" | "dark" => {
   return appTheme === "default-dark" ? "dark" : "default";
 };
 
-export const MermaidBlock = ({ children, className }: MermaidBlockProps) => {
-  const { userGeneralSetting } = useAuth();
+export const MermaidBlock = observer(({ children, className }: MermaidBlockProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [svg, setSvg] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [systemThemeChange, setSystemThemeChange] = useState(0);
 
-  const codeContent = extractCodeContent(children);
+  // Extract Mermaid code content from children
+  const codeElement = children as React.ReactElement;
+  const codeContent = String(codeElement?.props?.children || "").replace(/\n$/, "");
 
-  // Get theme preference (reactive via AuthContext)
-  // Falls back to localStorage or system preference if no user setting
-  const themePreference = getThemeWithFallback(userGeneralSetting?.theme);
+  // Get theme preference (reactive via MobX observer)
+  const themePreference = userStore.state.userGeneralSetting?.theme || instanceStore.state.theme;
 
   // Resolve theme to actual value (handles "system" theme + system theme changes)
   const currentTheme = useMemo(() => resolveTheme(themePreference), [themePreference, systemThemeChange]);
@@ -86,8 +89,8 @@ export const MermaidBlock = ({ children, className }: MermaidBlockProps) => {
   return (
     <div
       ref={containerRef}
-      className={cn("mermaid-diagram w-full flex justify-center items-center my-2 overflow-x-auto", className)}
+      className={cn("mermaid-diagram w-full flex justify-center items-center my-4 overflow-x-auto", className)}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );
-};
+});

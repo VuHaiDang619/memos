@@ -1,26 +1,23 @@
-import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { LoaderIcon } from "lucide-react";
+import { observer } from "mobx-react-lite";
+import { ClientError } from "nice-grpc-web";
 import { useState } from "react";
 import { toast } from "react-hot-toast";
-import { setAccessToken } from "@/auth-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { authServiceClient } from "@/connect";
-import { useAuth } from "@/contexts/AuthContext";
-import { useInstance } from "@/contexts/InstanceContext";
+import { authServiceClient } from "@/grpcweb";
 import useLoading from "@/hooks/useLoading";
 import useNavigateTo from "@/hooks/useNavigateTo";
-import { handleError } from "@/lib/error";
+import { instanceStore } from "@/store";
+import { initialUserStore } from "@/store/user";
 import { useTranslate } from "@/utils/i18n";
 
-function PasswordSignInForm() {
+const PasswordSignInForm = observer(() => {
   const t = useTranslate();
   const navigateTo = useNavigateTo();
-  const { profile } = useInstance();
-  const { initialize } = useAuth();
   const actionBtnLoadingState = useLoading(false);
-  const [username, setUsername] = useState(profile.demo ? "demo" : "");
-  const [password, setPassword] = useState(profile.demo ? "secret" : "");
+  const [username, setUsername] = useState(instanceStore.state.profile.mode === "demo" ? "demo" : "");
+  const [password, setPassword] = useState(instanceStore.state.profile.mode === "demo" ? "secret" : "");
 
   const handleUsernameInputChanged = (e: React.ChangeEvent<HTMLInputElement>) => {
     const text = e.target.value as string;
@@ -48,22 +45,14 @@ function PasswordSignInForm() {
 
     try {
       actionBtnLoadingState.setLoading();
-      const response = await authServiceClient.signIn({
-        credentials: {
-          case: "passwordCredentials",
-          value: { username, password },
-        },
+      await authServiceClient.createSession({
+        passwordCredentials: { username, password },
       });
-      // Store access token from login response
-      if (response.accessToken) {
-        setAccessToken(response.accessToken, response.accessTokenExpiresAt ? timestampDate(response.accessTokenExpiresAt) : undefined);
-      }
-      await initialize();
+      await initialUserStore();
       navigateTo("/");
-    } catch (error: unknown) {
-      handleError(error, toast.error, {
-        fallbackMessage: "Failed to sign in.",
-      });
+    } catch (error: any) {
+      console.error(error);
+      toast.error((error as ClientError).details || "Failed to sign in.");
     }
     actionBtnLoadingState.setFinish();
   };
@@ -94,7 +83,7 @@ function PasswordSignInForm() {
             readOnly={actionBtnLoadingState.isLoading}
             placeholder={t("common.password")}
             value={password}
-            autoComplete="current-password"
+            autoComplete="password"
             autoCapitalize="off"
             spellCheck={false}
             onChange={handlePasswordInputChanged}
@@ -110,6 +99,6 @@ function PasswordSignInForm() {
       </div>
     </form>
   );
-}
+});
 
 export default PasswordSignInForm;

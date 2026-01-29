@@ -1,39 +1,51 @@
-import { Suspense, useEffect, useMemo } from "react";
+import { observer } from "mobx-react-lite";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useSearchParams } from "react-router-dom";
 import usePrevious from "react-use/lib/usePrevious";
 import Navigation from "@/components/Navigation";
-import Spinner from "@/components/Spinner";
-import { useInstance } from "@/contexts/InstanceContext";
-import { useMemoFilterContext } from "@/contexts/MemoFilterContext";
 import useCurrentUser from "@/hooks/useCurrentUser";
-import useMediaQuery from "@/hooks/useMediaQuery";
+import useResponsiveWidth from "@/hooks/useResponsiveWidth";
 import { cn } from "@/lib/utils";
-import { redirectOnAuthFailure } from "@/utils/auth-redirect";
+import Loading from "@/pages/Loading";
+import { Routes } from "@/router";
+import { instanceStore } from "@/store";
+import memoFilterStore from "@/store/memoFilter";
 
-const RootLayout = () => {
+const RootLayout = observer(() => {
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const sm = useMediaQuery("sm");
+  const { sm } = useResponsiveWidth();
   const currentUser = useCurrentUser();
-  const { memoRelatedSetting } = useInstance();
-  const { removeFilter } = useMemoFilterContext();
+  const [initialized, setInitialized] = useState(false);
   const pathname = useMemo(() => location.pathname, [location.pathname]);
   const prevPathname = usePrevious(pathname);
 
   useEffect(() => {
-    if (!currentUser && memoRelatedSetting.disallowPublicVisibility) {
-      redirectOnAuthFailure();
+    if (!currentUser) {
+      // If disallowPublicVisibility is enabled, redirect to the login page if the user is not logged in.
+      if (instanceStore.state.memoRelatedSetting.disallowPublicVisibility) {
+        window.location.href = Routes.AUTH;
+        return;
+      } else if (
+        ([Routes.ROOT, Routes.ATTACHMENTS, Routes.INBOX, Routes.ARCHIVED, Routes.SETTING] as string[]).includes(location.pathname)
+      ) {
+        window.location.href = Routes.EXPLORE;
+        return;
+      }
     }
-  }, [currentUser, memoRelatedSetting.disallowPublicVisibility]);
+    setInitialized(true);
+  }, []);
 
   useEffect(() => {
-    // When the route changes and there is no filter in the search params, remove all filters
+    // When the route changes and there is no filter in the search params, remove all filters.
     if (prevPathname !== pathname && !searchParams.has("filter")) {
-      removeFilter(() => true);
+      memoFilterStore.removeFilter(() => true);
     }
-  }, [prevPathname, pathname, searchParams, removeFilter]);
+  }, [prevPathname, pathname, searchParams]);
 
-  return (
+  return !initialized ? (
+    <Loading />
+  ) : (
     <div className="w-full min-h-full flex flex-row justify-center items-start sm:pl-16">
       {sm && (
         <div
@@ -47,18 +59,12 @@ const RootLayout = () => {
         </div>
       )}
       <main className="w-full h-auto grow shrink flex flex-col justify-start items-center">
-        <Suspense
-          fallback={
-            <div className="w-full h-64 flex items-center justify-center">
-              <Spinner size="lg" />
-            </div>
-          }
-        >
+        <Suspense fallback={<Loading />}>
           <Outlet />
         </Suspense>
       </main>
     </div>
   );
-};
+});
 
 export default RootLayout;

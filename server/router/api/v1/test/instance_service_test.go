@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,14 +28,14 @@ func TestGetInstanceProfile(t *testing.T) {
 
 		// Verify the response contains expected data
 		require.Equal(t, "test-1.0.0", resp.Version)
-		require.True(t, resp.Demo)
+		require.Equal(t, "dev", resp.Mode)
 		require.Equal(t, "http://localhost:8080", resp.InstanceUrl)
 
-		// Instance should not be initialized since no admin users are created
-		require.False(t, resp.Initialized)
+		// Owner should be empty since no users are created
+		require.Empty(t, resp.Owner)
 	})
 
-	t.Run("GetInstanceProfile with initialized instance", func(t *testing.T) {
+	t.Run("GetInstanceProfile with owner", func(t *testing.T) {
 		// Create test service for this specific test
 		ts := NewTestService(t)
 		defer ts.Cleanup()
@@ -52,13 +53,14 @@ func TestGetInstanceProfile(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, resp)
 
-		// Verify the response contains expected data with initialized flag
+		// Verify the response contains expected data including owner
 		require.Equal(t, "test-1.0.0", resp.Version)
-		require.True(t, resp.Demo)
+		require.Equal(t, "dev", resp.Mode)
 		require.Equal(t, "http://localhost:8080", resp.InstanceUrl)
 
-		// Instance should be initialized since an admin user exists
-		require.True(t, resp.Initialized)
+		// User name should be "users/{id}" format where id is the user's ID
+		expectedOwnerName := fmt.Sprintf("users/%d", hostUser.ID)
+		require.Equal(t, expectedOwnerName, resp.Owner)
 	})
 }
 
@@ -71,8 +73,9 @@ func TestGetInstanceProfile_Concurrency(t *testing.T) {
 		defer ts.Cleanup()
 
 		// Create a host user
-		_, err := ts.CreateHostUser(ctx, "admin")
+		hostUser, err := ts.CreateHostUser(ctx, "admin")
 		require.NoError(t, err)
+		expectedOwnerName := fmt.Sprintf("users/%d", hostUser.ID)
 
 		// Make concurrent requests
 		numGoroutines := 10
@@ -99,9 +102,9 @@ func TestGetInstanceProfile_Concurrency(t *testing.T) {
 			case resp := <-results:
 				require.NotNil(t, resp)
 				require.Equal(t, "test-1.0.0", resp.Version)
-				require.True(t, resp.Demo)
+				require.Equal(t, "dev", resp.Mode)
 				require.Equal(t, "http://localhost:8080", resp.InstanceUrl)
-				require.True(t, resp.Initialized)
+				require.Equal(t, expectedOwnerName, resp.Owner)
 			}
 		}
 	})

@@ -13,8 +13,8 @@ import (
 
 // Profile is the configuration to start main server.
 type Profile struct {
-	// Demo indicates if the server is in demo mode
-	Demo bool
+	// Mode can be "prod" or "dev" or "demo"
+	Mode string
 	// Addr is the binding address for server
 	Addr string
 	// Port is the binding port for server
@@ -34,12 +34,15 @@ type Profile struct {
 	InstanceURL string
 }
 
+func (p *Profile) IsDev() bool {
+	return p.Mode != "prod"
+}
+
 func checkDataDir(dataDir string) (string, error) {
 	// Convert to absolute path if relative path is supplied.
 	if !filepath.IsAbs(dataDir) {
-		// Use current working directory, not the binary's directory
-		// This ensures we use the actual working directory where the process runs
-		absDir, err := filepath.Abs(dataDir)
+		relativeDir := filepath.Join(filepath.Dir(os.Args[0]), dataDir)
+		absDir, err := filepath.Abs(relativeDir)
 		if err != nil {
 			return "", err
 		}
@@ -55,35 +58,21 @@ func checkDataDir(dataDir string) (string, error) {
 }
 
 func (p *Profile) Validate() error {
-	// Set default data directory if not specified
-	if p.Data == "" {
-		if runtime.GOOS == "windows" {
-			p.Data = filepath.Join(os.Getenv("ProgramData"), "memos")
-		} else {
-			// On Linux/macOS, check if /var/opt/memos exists and is writable (Docker scenario)
-			if info, err := os.Stat("/var/opt/memos"); err == nil && info.IsDir() {
-				// Check if we can write to this directory
-				testFile := filepath.Join("/var/opt/memos", ".write-test")
-				if err := os.WriteFile(testFile, []byte("test"), 0600); err == nil {
-					os.Remove(testFile)
-					p.Data = "/var/opt/memos"
-				} else {
-					// /var/opt/memos exists but is not writable, use current directory
-					slog.Warn("/var/opt/memos is not writable, using current directory")
-					p.Data = "."
-				}
-			} else {
-				// /var/opt/memos doesn't exist, use current directory (local development)
-				p.Data = "."
-			}
-		}
+	if p.Mode != "demo" && p.Mode != "dev" && p.Mode != "prod" {
+		p.Mode = "demo"
 	}
 
-	// Create data directory if it doesn't exist
-	if _, err := os.Stat(p.Data); os.IsNotExist(err) {
-		if err := os.MkdirAll(p.Data, 0770); err != nil {
-			slog.Error("failed to create data directory", slog.String("data", p.Data), slog.String("error", err.Error()))
-			return err
+	if p.Mode == "prod" && p.Data == "" {
+		if runtime.GOOS == "windows" {
+			p.Data = filepath.Join(os.Getenv("ProgramData"), "memos")
+			if _, err := os.Stat(p.Data); os.IsNotExist(err) {
+				if err := os.MkdirAll(p.Data, 0770); err != nil {
+					slog.Error("failed to create data directory", slog.String("data", p.Data), slog.String("error", err.Error()))
+					return err
+				}
+			}
+		} else {
+			p.Data = "/var/opt/memos"
 		}
 	}
 
@@ -95,12 +84,14 @@ func (p *Profile) Validate() error {
 
 	p.Data = dataDir
 	if p.Driver == "sqlite" && p.DSN == "" {
-		mode := "prod"
-		if p.Demo {
-			mode = "demo"
-		}
-		dbFile := fmt.Sprintf("memos_%s.db", mode)
+		dbFile := fmt.Sprintf("memos_%s.db", p.Mode)
 		p.DSN = filepath.Join(dataDir, dbFile)
+	}
+	if p.Driver == "mysql" && p.DSN == "" {
+		return fmt.Errorf("MySQL driver requires a DSN: set MEMOS_DSN or pass --dsn (e.g. --dsn \"user:password@tcp(localhost:3306)/memos?charset=utf8mb4\")")
+	}
+	if p.Driver == "postgres" && p.DSN == "" {
+		return fmt.Errorf("PostgreSQL driver requires a DSN: set MEMOS_DSN or pass --dsn")
 	}
 
 	return nil

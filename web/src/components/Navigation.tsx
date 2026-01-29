@@ -1,11 +1,12 @@
 import { BellIcon, EarthIcon, LibraryIcon, PaperclipIcon, UserCircleIcon } from "lucide-react";
+import { observer } from "mobx-react-lite";
+import { useEffect } from "react";
 import { NavLink } from "react-router-dom";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import useCurrentUser from "@/hooks/useCurrentUser";
-import { useNotifications } from "@/hooks/useUserQueries";
 import { cn } from "@/lib/utils";
 import { Routes } from "@/router";
-import { UserNotification_Status } from "@/types/proto/api/v1/user_service_pb";
+import { userStore } from "@/store";
 import { useTranslate } from "@/utils/i18n";
 import MemosLogo from "./MemosLogo";
 import UserMenu from "./UserMenu";
@@ -22,11 +23,18 @@ interface Props {
   className?: string;
 }
 
-const Navigation = (props: Props) => {
+const Navigation = observer((props: Props) => {
   const { collapsed, className } = props;
   const t = useTranslate();
   const currentUser = useCurrentUser();
-  const { data: notifications = [] } = useNotifications();
+
+  useEffect(() => {
+    if (!currentUser) {
+      return;
+    }
+
+    userStore.fetchNotifications();
+  }, []);
 
   const homeNavLink: NavLinkItem = {
     id: "header-memos",
@@ -46,7 +54,7 @@ const Navigation = (props: Props) => {
     title: t("common.attachments"),
     icon: <PaperclipIcon className="w-6 h-auto shrink-0" />,
   };
-  const unreadCount = notifications.filter((n) => n.status === UserNotification_Status.UNREAD).length;
+  const unreadCount = userStore.state.notifications.filter((n) => n.status === "UNREAD").length;
   const inboxNavLink: NavLinkItem = {
     id: "header-inbox",
     path: Routes.INBOX,
@@ -120,6 +128,6 @@ const Navigation = (props: Props) => {
       )}
     </header>
   );
-};
+});
 
 export default Navigation;

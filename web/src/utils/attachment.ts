@@ -1,4 +1,4 @@
-import { Attachment } from "@/types/proto/api/v1/attachment_service_pb";
+import { Attachment } from "@/types/proto/api/v1/attachment_service";
 
 export const getAttachmentUrl = (attachment: Attachment) => {
   if (attachment.externalLink) {

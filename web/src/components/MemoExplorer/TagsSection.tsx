@@ -1,20 +1,24 @@
 import { HashIcon, MoreVerticalIcon, TagsIcon } from "lucide-react";
+import { observer } from "mobx-react-lite";
 import useLocalStorage from "react-use/lib/useLocalStorage";
 import { Switch } from "@/components/ui/switch";
-import { type MemoFilter, useMemoFilterContext } from "@/contexts/MemoFilterContext";
 import { cn } from "@/lib/utils";
+import memoFilterStore, { MemoFilter } from "@/store/memoFilter";
 import { useTranslate } from "@/utils/i18n";
 import TagTree from "../TagTree";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 
 interface Props {
   readonly?: boolean;
+  /**
+   * Tag count computed from filtered memos
+   * Should be provided by parent component using useFilteredMemoStats
+   */
   tagCount: Record<string, number>;
 }
 
-const TagsSection = (props: Props) => {
+const TagsSection = observer((props: Props) => {
   const t = useTranslate();
-  const { getFiltersByFactor, addFilter, removeFilter } = useMemoFilterContext();
   const [treeMode, setTreeMode] = useLocalStorage<boolean>("tag-view-as-tree", false);
   const [treeAutoExpand, setTreeAutoExpand] = useLocalStorage<boolean>("tag-tree-auto-expand", false);
 
@@ -23,13 +27,11 @@ const TagsSection = (props: Props) => {
     .sort((a, b) => b[1] - a[1]);
 
   const handleTagClick = (tag: string) => {
-    const isActive = getFiltersByFactor("tagSearch").some((filter: MemoFilter) => filter.value === tag);
+    const isActive = memoFilterStore.getFiltersByFactor("tagSearch").some((filter: MemoFilter) => filter.value === tag);
     if (isActive) {
-      removeFilter((f: MemoFilter) => f.factor === "tagSearch" && f.value === tag);
+      memoFilterStore.removeFilter((f: MemoFilter) => f.factor === "tagSearch" && f.value === tag);
     } else {
-      // Remove all existing tag filters first, then add the new one
-      removeFilter((f: MemoFilter) => f.factor === "tagSearch");
-      addFilter({
+      memoFilterStore.addFilter({
         factor: "tagSearch",
         value: tag,
       });
@@ -64,7 +66,7 @@ const TagsSection = (props: Props) => {
         ) : (
           <div className="w-full flex flex-row justify-start items-center relative flex-wrap gap-x-2 gap-y-1.5">
             {tags.map(([tag, amount]) => {
-              const isActive = getFiltersByFactor("tagSearch").some((filter: MemoFilter) => filter.value === tag);
+              const isActive = memoFilterStore.getFiltersByFactor("tagSearch").some((filter: MemoFilter) => filter.value === tag);
               return (
                 <div
                   key={tag}
@@ -95,6 +97,6 @@ const TagsSection = (props: Props) => {
       )}
     </div>
   );
-};
+});
 
 export default TagsSection;

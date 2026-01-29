@@ -1,13 +1,14 @@
 import { ArchiveIcon, CheckIcon, GlobeIcon, LogOutIcon, PaletteIcon, SettingsIcon, SquareUserIcon, User2Icon } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
+import { observer } from "mobx-react-lite";
+import { authServiceClient } from "@/grpcweb";
 import useCurrentUser from "@/hooks/useCurrentUser";
 import useNavigateTo from "@/hooks/useNavigateTo";
-import { useUpdateUserGeneralSetting } from "@/hooks/useUserQueries";
 import { locales } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Routes } from "@/router";
-import { getLocaleDisplayName, getLocaleWithFallback, loadLocale, useTranslate } from "@/utils/i18n";
-import { getThemeWithFallback, loadTheme, THEME_OPTIONS } from "@/utils/theme";
+import { instanceStore, userStore } from "@/store";
+import { getLocaleDisplayName, useTranslate } from "@/utils/i18n";
+import { THEME_OPTIONS } from "@/utils/theme";
 import UserAvatar from "./UserAvatar";
 import {
   DropdownMenu,
@@ -23,90 +24,64 @@ interface Props {
   collapsed?: boolean;
 }
 
-const UserMenu = (props: Props) => {
+const UserMenu = observer((props: Props) => {
   const { collapsed } = props;
   const t = useTranslate();
   const navigateTo = useNavigateTo();
   const currentUser = useCurrentUser();
-  const { userGeneralSetting, refetchSettings, logout } = useAuth();
-  const { mutate: updateUserGeneralSetting } = useUpdateUserGeneralSetting(currentUser?.name);
-  const currentLocale = getLocaleWithFallback(userGeneralSetting?.locale);
-  const currentTheme = getThemeWithFallback(userGeneralSetting?.theme);
+  const generalSetting = userStore.state.userGeneralSetting;
+  const currentLocale = generalSetting?.locale || "en";
+  const currentTheme = generalSetting?.theme || "default";
 
   const handleLocaleChange = async (locale: Locale) => {
-    if (!currentUser) return;
-    // Apply locale immediately for instant UI feedback and persist to localStorage
-    loadLocale(locale);
+    // Update instance store immediately for instant UI feedback
+    instanceStore.state.setPartial({ locale });
     // Persist to user settings
-    updateUserGeneralSetting(
-      { generalSetting: { locale }, updateMask: ["locale"] },
-      {
-        onSuccess: () => {
-          refetchSettings();
-        },
-      },
-    );
+    await userStore.updateUserGeneralSetting({ locale }, ["locale"]);
   };
 
   const handleThemeChange = async (theme: string) => {
-    if (!currentUser) return;
-    // Apply theme immediately for instant UI feedback
-    loadTheme(theme);
-    // Persist to user settings
-    updateUserGeneralSetting(
-      { generalSetting: { theme }, updateMask: ["theme"] },
-      {
-        onSuccess: () => {
-          refetchSettings();
-        },
-      },
-    );
+    await userStore.updateUserGeneralSetting({ theme }, ["theme"]);
   };
 
   const handleSignOut = async () => {
-    // First, clear auth state and cache BEFORE doing anything else
-    await logout();
+    await authServiceClient.deleteSession({});
 
-    try {
-      // Then clear user-specific localStorage items
-      // Preserve app-wide settings (theme, locale, view preferences, tag view settings)
-      const keysToPreserve = ["memos-theme", "memos-locale", "memos-view-setting", "tag-view-as-tree", "tag-tree-auto-expand"];
-      const keysToRemove: string[] = [];
+    // Clear user-specific localStorage items (e.g., drafts)
+    // Preserve app-wide settings like theme
+    const keysToPreserve = ["memos-theme", "tag-view-as-tree", "tag-tree-auto-expand", "viewStore"];
+    const keysToRemove: string[] = [];
 
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && !keysToPreserve.includes(key)) {
-          keysToRemove.push(key);
-        }
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && !keysToPreserve.includes(key)) {
+        keysToRemove.push(key);
       }
-
-      keysToRemove.forEach((key) => localStorage.removeItem(key));
-    } catch {
-      // Ignore errors from localStorage operations
     }
 
-    // Always redirect to auth page (use replace to prevent back navigation)
-    window.location.replace(Routes.AUTH);
+    keysToRemove.forEach((key) => localStorage.removeItem(key));
+
+    window.location.href = Routes.AUTH;
   };
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={!currentUser}>
         <div className={cn("w-auto flex flex-row justify-start items-center cursor-pointer text-foreground", collapsed ? "px-1" : "px-3")}>
-          {currentUser?.avatarUrl ? (
-            <UserAvatar className="shrink-0" avatarUrl={currentUser?.avatarUrl} />
+          {currentUser.avatarUrl ? (
+            <UserAvatar className="shrink-0" avatarUrl={currentUser.avatarUrl} />
           ) : (
             <User2Icon className="w-6 mx-auto h-auto text-muted-foreground" />
           )}
           {!collapsed && (
             <span className="ml-2 text-lg font-medium text-foreground grow truncate">
-              {currentUser?.displayName || currentUser?.username}
+              {currentUser.displayName || currentUser.username}
             </span>
           )}
         </div>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        <DropdownMenuItem onClick={() => navigateTo(`/u/${encodeURIComponent(currentUser?.username ?? "")}`)}>
+        <DropdownMenuItem onClick={() => navigateTo(`/u/${encodeURIComponent(currentUser.username)}`)}>
           <SquareUserIcon className="size-4 text-muted-foreground" />
           {t("common.profile")}
         </DropdownMenuItem>
@@ -155,6 +130,6 @@ const UserMenu = (props: Props) => {
       </DropdownMenuContent>
     </DropdownMenu>
   );
-};
+});
 
 export default UserMenu;

@@ -1,34 +1,30 @@
-import { create } from "@bufbuild/protobuf";
-import { FieldMaskSchema, timestampDate } from "@bufbuild/protobuf/wkt";
 import { CheckIcon, MessageCircleIcon, TrashIcon, XIcon } from "lucide-react";
+import { observer } from "mobx-react-lite";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import UserAvatar from "@/components/UserAvatar";
-import { activityServiceClient, memoServiceClient, userServiceClient } from "@/connect";
-import { activityNamePrefix } from "@/helpers/resource-names";
+import { activityServiceClient } from "@/grpcweb";
 import useAsyncEffect from "@/hooks/useAsyncEffect";
 import useNavigateTo from "@/hooks/useNavigateTo";
-import { useUser } from "@/hooks/useUserQueries";
-import { handleError } from "@/lib/error";
 import { cn } from "@/lib/utils";
-import { Memo } from "@/types/proto/api/v1/memo_service_pb";
-import { UserNotification, UserNotification_Status } from "@/types/proto/api/v1/user_service_pb";
+import { memoStore, userStore } from "@/store";
+import { activityNamePrefix } from "@/store/common";
+import { Memo } from "@/types/proto/api/v1/memo_service";
+import { User, UserNotification, UserNotification_Status } from "@/types/proto/api/v1/user_service";
 import { useTranslate } from "@/utils/i18n";
 
 interface Props {
   notification: UserNotification;
 }
 
-function MemoCommentMessage({ notification }: Props) {
+const MemoCommentMessage = observer(({ notification }: Props) => {
   const t = useTranslate();
   const navigateTo = useNavigateTo();
   const [relatedMemo, setRelatedMemo] = useState<Memo | undefined>(undefined);
   const [commentMemo, setCommentMemo] = useState<Memo | undefined>(undefined);
-  const [senderName, setSenderName] = useState<string | undefined>(undefined);
+  const [sender, setSender] = useState<User | undefined>(undefined);
   const [initialized, setInitialized] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
-
-  const { data: sender } = useUser(senderName || "", { enabled: !!senderName });
 
   useAsyncEffect(async () => {
     if (!notification.activityId) {
@@ -40,26 +36,26 @@ function MemoCommentMessage({ notification }: Props) {
         name: `${activityNamePrefix}${notification.activityId}`,
       });
 
-      if (activity.payload?.payload?.case === "memoComment") {
-        const memoCommentPayload = activity.payload.payload.value;
-        const memo = await memoServiceClient.getMemo({
-          name: memoCommentPayload.relatedMemo,
+      if (activity.payload?.memoComment) {
+        const memoCommentPayload = activity.payload.memoComment;
+        const memo = await memoStore.getOrFetchMemoByName(memoCommentPayload.relatedMemo, {
+          skipStore: true,
         });
         setRelatedMemo(memo);
 
-        const comment = await memoServiceClient.getMemo({
-          name: memoCommentPayload.memo,
+        // Fetch the comment memo
+        const comment = await memoStore.getOrFetchMemoByName(memoCommentPayload.memo, {
+          skipStore: true,
         });
         setCommentMemo(comment);
 
-        setSenderName(notification.sender);
+        const sender = await userStore.getOrFetchUserByName(notification.sender);
+        setSender(sender);
         setInitialized(true);
       }
     } catch (error) {
-      handleError(error, () => {}, {
-        context: "Failed to fetch activity",
-        onError: () => setHasError(true),
-      });
+      console.error("Failed to fetch activity:", error);
+      setHasError(true);
       return;
     }
   }, [notification.activityId]);
@@ -76,22 +72,20 @@ function MemoCommentMessage({ notification }: Props) {
   };
 
   const handleArchiveMessage = async (silence = false) => {
-    await userServiceClient.updateUserNotification({
-      notification: {
+    await userStore.updateNotification(
+      {
         name: notification.name,
         status: UserNotification_Status.ARCHIVED,
       },
-      updateMask: create(FieldMaskSchema, { paths: ["status"] }),
-    });
+      ["status"],
+    );
     if (!silence) {
       toast.success(t("message.archived-successfully"));
     }
   };
 
   const handleDeleteMessage = async () => {
-    await userServiceClient.deleteUserNotification({
-      name: notification.name,
-    });
+    await userStore.deleteNotification(notification.name);
     toast.success(t("message.deleted-successfully"));
   };
 
@@ -166,11 +160,8 @@ function MemoCommentMessage({ notification }: Props) {
               <span className="font-semibold text-sm text-foreground/95">{sender?.displayName || sender?.username}</span>
               <span className="text-sm text-muted-foreground/80">commented on your memo</span>
               <span className="text-xs text-muted-foreground/60">
-                {notification.createTime &&
-                  timestampDate(notification.createTime)?.toLocaleDateString([], { month: "short", day: "numeric" })}{" "}
-                at{" "}
-                {notification.createTime &&
-                  timestampDate(notification.createTime)?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                {notification.createTime?.toLocaleDateString([], { month: "short", day: "numeric" })} at{" "}
+                {notification.createTime?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -227,6 +218,6 @@ function MemoCommentMessage({ notification }: Props) {
       </div>
     </div>
   );
-}
+});
 
 export default MemoCommentMessage;

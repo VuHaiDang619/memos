@@ -4,8 +4,8 @@ const useNavigateTo = () => {
   const navigateTo = useNavigate();
 
   const navigateToWithViewTransition = (to: string, options?: NavigateOptions) => {
-    const doc = window.document as unknown as Document & { startViewTransition?: (callback: () => void) => void };
-    if (!doc.startViewTransition) {
+    const document = window.document as any;
+    if (!document.startViewTransition) {
       navigateTo(to, options);
     } else {
       document.startViewTransition(() => {

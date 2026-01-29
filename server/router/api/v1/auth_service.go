@@ -10,6 +10,7 @@ import (
 
 	"github.com/pkg/errors"
 	"golang.org/x/crypto/bcrypt"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -21,7 +22,6 @@ import (
 	"github.com/usememos/memos/plugin/idp/oauth2"
 	v1pb "github.com/usememos/memos/proto/gen/api/v1"
 	storepb "github.com/usememos/memos/proto/gen/store"
-	"github.com/usememos/memos/server/auth"
 	"github.com/usememos/memos/store"
 )
 
@@ -29,13 +29,17 @@ const (
 	unmatchedUsernameAndPasswordError = "unmatched username and password"
 )
 
-// GetCurrentUser returns the authenticated user's information.
-// Validates the access token and returns user details.
+// GetCurrentSession retrieves the current authenticated session information.
 //
-// Authentication: Required (access token).
-// Returns: User information.
-func (s *APIV1Service) GetCurrentUser(ctx context.Context, _ *v1pb.GetCurrentUserRequest) (*v1pb.GetCurrentUserResponse, error) {
-	user, err := s.fetchCurrentUser(ctx)
+// This endpoint is used to:
+// - Check if a user is currently authenticated
+// - Get the current user's information
+// - Retrieve the last accessed time of the session
+//
+// Authentication: Required (session cookie or access token)
+// Returns: User information and last accessed timestamp.
+func (s *APIV1Service) GetCurrentSession(ctx context.Context, _ *v1pb.GetCurrentSessionRequest) (*v1pb.GetCurrentSessionResponse, error) {
+	user, err := s.GetCurrentUser(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Unauthenticated, "failed to get current user: %v", err)
 	}
@@ -47,21 +51,37 @@ func (s *APIV1Service) GetCurrentUser(ctx context.Context, _ *v1pb.GetCurrentUse
 		return nil, status.Errorf(codes.Unauthenticated, "user not found")
 	}
 
-	return &v1pb.GetCurrentUserResponse{
-		User: convertUserFromStore(user),
+	var lastAccessedAt *timestamppb.Timestamp
+	// Update session last accessed time if we have a session ID and get the current session info
+	if sessionID, ok := ctx.Value(sessionIDContextKey).(string); ok && sessionID != "" {
+		now := timestamppb.Now()
+		if err := s.Store.UpdateUserSessionLastAccessed(ctx, user.ID, sessionID, now); err != nil {
+			// Log error but don't fail the request
+			slog.Error("failed to update session last accessed time", "error", err)
+		}
+		lastAccessedAt = now
+	}
+
+	return &v1pb.GetCurrentSessionResponse{
+		User:           convertUserFromStore(user),
+		LastAccessedAt: lastAccessedAt,
 	}, nil
 }
 
-// SignIn authenticates a user with credentials and returns tokens.
-// On success, returns an access token and sets a refresh token cookie.
+// CreateSession authenticates a user and establishes a new session.
 //
-// Supports two authentication methods:
-// 1. Password-based authentication (username + password).
-// 2. SSO authentication (OAuth2 authorization code).
+// This endpoint supports two authentication methods:
+// 1. Password-based authentication (username + password)
+// 2. SSO authentication (OAuth2 authorization code)
 //
-// Authentication: Not required (public endpoint).
-// Returns: User info, access token, and token expiry.
-func (s *APIV1Service) SignIn(ctx context.Context, request *v1pb.SignInRequest) (*v1pb.SignInResponse, error) {
+// On successful authentication:
+// - A session cookie is set for web browsers (cookie: user_session={userID}-{sessionID})
+// - Session information is stored including client details (IP, user agent, device type)
+// - Sessions use sliding expiration: 14 days from last access
+//
+// Authentication: Not required (public endpoint)
+// Returns: Authenticated user information and last accessed timestamp.
+func (s *APIV1Service) CreateSession(ctx context.Context, request *v1pb.CreateSessionRequest) (*v1pb.CreateSessionResponse, error) {
 	var existingUser *store.User
 
 	// Authentication Method 1: Password-based authentication
@@ -106,8 +126,7 @@ func (s *APIV1Service) SignIn(ctx context.Context, request *v1pb.SignInRequest) 
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "failed to create oauth2 identity provider, error: %v", err)
 			}
-			// Pass code_verifier for PKCE support (empty string if not provided for backward compatibility)
-			token, err := oauth2IdentityProvider.ExchangeToken(ctx, ssoCredentials.RedirectUri, ssoCredentials.Code, ssoCredentials.CodeVerifier)
+			token, err := oauth2IdentityProvider.ExchangeToken(ctx, ssoCredentials.RedirectUri, ssoCredentials.Code)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "failed to exchange token, error: %v", err)
 			}
@@ -177,232 +196,137 @@ func (s *APIV1Service) SignIn(ctx context.Context, request *v1pb.SignInRequest) 
 		return nil, status.Errorf(codes.PermissionDenied, "user has been archived with username %s", existingUser.Username)
 	}
 
-	accessToken, accessExpiresAt, err := s.doSignIn(ctx, existingUser)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to sign in: %v", err)
+	// Default session expiration time is 100 year
+	expireTime := time.Now().Add(100 * 365 * 24 * time.Hour)
+	if err := s.doSignIn(ctx, existingUser, expireTime); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to sign in, error: %v", err)
 	}
 
-	return &v1pb.SignInResponse{
-		User:                 convertUserFromStore(existingUser),
-		AccessToken:          accessToken,
-		AccessTokenExpiresAt: timestamppb.New(accessExpiresAt),
+	return &v1pb.CreateSessionResponse{
+		User:           convertUserFromStore(existingUser),
+		LastAccessedAt: timestamppb.Now(),
 	}, nil
 }
 
 // doSignIn performs the actual sign-in operation by creating a session and setting the cookie.
 //
 // This function:
-// 1. Generates refresh token and access token.
-// 2. Stores refresh token metadata in user_setting.
-// 3. Sets refresh token as HttpOnly cookie.
-// 4. Returns access token and its expiry time.
-func (s *APIV1Service) doSignIn(ctx context.Context, user *store.User) (string, time.Time, error) {
-	// Generate refresh token
-	tokenID := util.GenUUID()
-	refreshToken, refreshExpiresAt, err := auth.GenerateRefreshToken(user.ID, tokenID, []byte(s.Secret))
+// 1. Generates a unique session ID (UUID)
+// 2. Tracks the session in user settings with client information
+// 3. Sets a session cookie in the format: {userID}-{sessionID}
+// 4. Configures cookie security settings (HttpOnly, Secure, SameSite)
+//
+// Cookie lifetime is 100 years, but actual session validity is controlled by
+// sliding expiration (14 days from last access) checked during authentication.
+func (s *APIV1Service) doSignIn(ctx context.Context, user *store.User, expireTime time.Time) error {
+	// Generate unique session ID for web use
+	sessionID, err := GenerateSessionID()
 	if err != nil {
-		return "", time.Time{}, status.Errorf(codes.Internal, "failed to generate refresh token: %v", err)
+		return status.Errorf(codes.Internal, "failed to generate session ID, error: %v", err)
 	}
 
-	// Store refresh token metadata
-	clientInfo := s.extractClientInfo(ctx)
-	refreshTokenRecord := &storepb.RefreshTokensUserSetting_RefreshToken{
-		TokenId:    tokenID,
-		ExpiresAt:  timestamppb.New(refreshExpiresAt),
-		CreatedAt:  timestamppb.Now(),
-		ClientInfo: clientInfo,
-	}
-	if err := s.Store.AddUserRefreshToken(ctx, user.ID, refreshTokenRecord); err != nil {
-		slog.Error("failed to store refresh token", "error", err)
+	// Track session in user settings
+	if err := s.trackUserSession(ctx, user.ID, sessionID); err != nil {
+		// Log the error but don't fail the login if session tracking fails
+		// This ensures backward compatibility
+		slog.Error("failed to track user session", "error", err)
 	}
 
-	// Set refresh token cookie
-	refreshCookie := s.buildRefreshTokenCookie(ctx, refreshToken, refreshExpiresAt)
-	if err := SetResponseHeader(ctx, "Set-Cookie", refreshCookie); err != nil {
-		return "", time.Time{}, status.Errorf(codes.Internal, "failed to set refresh token cookie: %v", err)
-	}
-
-	// Generate access token
-	accessToken, accessExpiresAt, err := auth.GenerateAccessTokenV2(
-		user.ID,
-		user.Username,
-		string(user.Role),
-		string(user.RowStatus),
-		[]byte(s.Secret),
-	)
+	// Set session cookie for web use (format: userID-sessionID)
+	sessionCookieValue := BuildSessionCookieValue(user.ID, sessionID)
+	sessionCookie, err := s.buildSessionCookie(ctx, sessionCookieValue, expireTime)
 	if err != nil {
-		return "", time.Time{}, status.Errorf(codes.Internal, "failed to generate access token: %v", err)
+		return status.Errorf(codes.Internal, "failed to build session cookie, error: %v", err)
+	}
+	if err := grpc.SetHeader(ctx, metadata.New(map[string]string{
+		"Set-Cookie": sessionCookie,
+	})); err != nil {
+		return status.Errorf(codes.Internal, "failed to set grpc header, error: %v", err)
 	}
 
-	return accessToken, accessExpiresAt, nil
+	return nil
 }
 
-// SignOut terminates the user's authentication.
-// Revokes the refresh token and clears the authentication cookie.
+// DeleteSession terminates the current user session (logout).
 //
-// Authentication: Required (access token).
+// This endpoint:
+// 1. Removes the session from the user's sessions list in the database
+// 2. Clears the session cookie by setting it to expire immediately
+//
+// Authentication: Required (session cookie or access token)
 // Returns: Empty response on success.
-func (s *APIV1Service) SignOut(ctx context.Context, _ *v1pb.SignOutRequest) (*emptypb.Empty, error) {
-	// Get user from access token claims
-	claims := auth.GetUserClaims(ctx)
-	if claims != nil {
-		// Revoke refresh token if we can identify it
-		refreshToken := ""
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if cookies := md.Get("cookie"); len(cookies) > 0 {
-				refreshToken = auth.ExtractRefreshTokenFromCookie(cookies[0])
-			}
-		}
-		if refreshToken != "" {
-			refreshClaims, err := auth.ParseRefreshToken(refreshToken, []byte(s.Secret))
-			if err == nil {
-				// Remove refresh token from user_setting by token_id
-				_ = s.Store.RemoveUserRefreshToken(ctx, claims.UserID, refreshClaims.TokenID)
-			}
+func (s *APIV1Service) DeleteSession(ctx context.Context, _ *v1pb.DeleteSessionRequest) (*emptypb.Empty, error) {
+	user, err := s.GetCurrentUser(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Unauthenticated, "failed to get current user: %v", err)
+	}
+	if user == nil {
+		return nil, status.Errorf(codes.Unauthenticated, "user not found")
+	}
+
+	// Check if we have a session ID (from cookie-based auth)
+	if sessionID, ok := ctx.Value(sessionIDContextKey).(string); ok && sessionID != "" {
+		// Remove session from user settings
+		if err := s.Store.RemoveUserSession(ctx, user.ID, sessionID); err != nil {
+			slog.Error("failed to remove user session", "error", err)
 		}
 	}
 
-	// Clear refresh token cookie
 	if err := s.clearAuthCookies(ctx); err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to clear auth cookies, error: %v", err)
 	}
 	return &emptypb.Empty{}, nil
 }
 
-// RefreshToken exchanges a valid refresh token for a new access token.
-//
-// This endpoint implements refresh token rotation with sliding window sessions:
-// 1. Extracts the refresh token from the HttpOnly cookie (memos_refresh)
-// 2. Validates the refresh token against the database (checking expiry and revocation)
-// 3. Rotates the refresh token: generates a new one with fresh 30-day expiry
-// 4. Generates a new short-lived access token (15 minutes)
-// 5. Sets the new refresh token as HttpOnly cookie
-// 6. Returns the new access token and its expiry time
-//
-// Token rotation provides:
-// - Sliding window sessions: active users stay logged in indefinitely
-// - Better security: stolen refresh tokens become invalid after legitimate refresh
-//
-// Authentication: Requires valid refresh token in cookie (public endpoint)
-// Returns: New access token and expiry timestamp.
-func (s *APIV1Service) RefreshToken(ctx context.Context, _ *v1pb.RefreshTokenRequest) (*v1pb.RefreshTokenResponse, error) {
-	// Extract refresh token from cookie
-	refreshToken := ""
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if cookies := md.Get("cookie"); len(cookies) > 0 {
-			refreshToken = auth.ExtractRefreshTokenFromCookie(cookies[0])
-		}
-	}
-
-	if refreshToken == "" {
-		return nil, status.Errorf(codes.Unauthenticated, "refresh token not found")
-	}
-
-	// Validate refresh token and get old token ID for rotation
-	authenticator := auth.NewAuthenticator(s.Store, s.Secret)
-	user, oldTokenID, err := authenticator.AuthenticateByRefreshToken(ctx, refreshToken)
-	if err != nil {
-		return nil, status.Errorf(codes.Unauthenticated, "invalid refresh token: %v", err)
-	}
-
-	// --- Refresh Token Rotation ---
-	// Generate new refresh token with fresh 30-day expiry (sliding window)
-	newTokenID := util.GenUUID()
-	newRefreshToken, newRefreshExpiresAt, err := auth.GenerateRefreshToken(user.ID, newTokenID, []byte(s.Secret))
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to generate refresh token: %v", err)
-	}
-
-	// Store new refresh token (add before remove to handle race conditions)
-	clientInfo := s.extractClientInfo(ctx)
-	newRefreshTokenRecord := &storepb.RefreshTokensUserSetting_RefreshToken{
-		TokenId:    newTokenID,
-		ExpiresAt:  timestamppb.New(newRefreshExpiresAt),
-		CreatedAt:  timestamppb.Now(),
-		ClientInfo: clientInfo,
-	}
-	if err := s.Store.AddUserRefreshToken(ctx, user.ID, newRefreshTokenRecord); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to store refresh token: %v", err)
-	}
-
-	// Remove old refresh token
-	if err := s.Store.RemoveUserRefreshToken(ctx, user.ID, oldTokenID); err != nil {
-		// Log but don't fail - old token will expire naturally
-		slog.Warn("failed to remove old refresh token", "error", err, "userID", user.ID, "tokenID", oldTokenID)
-	}
-
-	// Set new refresh token cookie
-	newRefreshCookie := s.buildRefreshTokenCookie(ctx, newRefreshToken, newRefreshExpiresAt)
-	if err := SetResponseHeader(ctx, "Set-Cookie", newRefreshCookie); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to set refresh token cookie: %v", err)
-	}
-	// --- End Rotation ---
-
-	// Generate new access token
-	accessToken, expiresAt, err := auth.GenerateAccessTokenV2(
-		user.ID,
-		user.Username,
-		string(user.Role),
-		string(user.RowStatus),
-		[]byte(s.Secret),
-	)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to generate access token: %v", err)
-	}
-
-	return &v1pb.RefreshTokenResponse{
-		AccessToken: accessToken,
-		ExpiresAt:   timestamppb.New(expiresAt),
-	}, nil
-}
-
 func (s *APIV1Service) clearAuthCookies(ctx context.Context) error {
-	// Clear refresh token cookie
-	refreshCookie := s.buildRefreshTokenCookie(ctx, "", time.Time{})
-	if err := SetResponseHeader(ctx, "Set-Cookie", refreshCookie); err != nil {
-		return errors.Wrap(err, "failed to set refresh cookie")
+	// Clear session cookie
+	sessionCookie, err := s.buildSessionCookie(ctx, "", time.Time{})
+	if err != nil {
+		return errors.Wrap(err, "failed to build session cookie")
 	}
 
+	// Set both cookies in the response
+	if err := grpc.SetHeader(ctx, metadata.New(map[string]string{
+		"Set-Cookie": sessionCookie,
+	})); err != nil {
+		return errors.Wrap(err, "failed to set grpc header")
+	}
 	return nil
 }
 
-func (*APIV1Service) buildRefreshTokenCookie(ctx context.Context, refreshToken string, expireTime time.Time) string {
+func (*APIV1Service) buildSessionCookie(ctx context.Context, sessionCookieValue string, expireTime time.Time) (string, error) {
 	attrs := []string{
-		fmt.Sprintf("%s=%s", auth.RefreshTokenCookieName, refreshToken),
+		fmt.Sprintf("%s=%s", SessionCookieName, sessionCookieValue),
 		"Path=/",
 		"HttpOnly",
 	}
 	if expireTime.IsZero() {
 		attrs = append(attrs, "Expires=Thu, 01 Jan 1970 00:00:00 GMT")
 	} else {
-		// RFC 6265 requires cookie expiration dates to use GMT timezone
-		// Convert to UTC and format with explicit "GMT" to ensure browser compatibility
-		attrs = append(attrs, "Expires="+expireTime.UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT"))
+		attrs = append(attrs, "Expires="+expireTime.Format(time.RFC1123))
 	}
 
-	// Try to determine if the request is HTTPS by checking the origin header
-	// Default to non-HTTPS (Lax SameSite) if metadata is not available
-	isHTTPS := false
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		for _, v := range md.Get("origin") {
-			if strings.HasPrefix(v, "https://") {
-				isHTTPS = true
-				break
-			}
-		}
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return "", errors.New("failed to get metadata from context")
 	}
-
+	var origin string
+	for _, v := range md.Get("origin") {
+		origin = v
+	}
+	isHTTPS := strings.HasPrefix(origin, "https://")
 	if isHTTPS {
-		attrs = append(attrs, "SameSite=Lax", "Secure")
+		attrs = append(attrs, "SameSite=None")
+		attrs = append(attrs, "Secure")
 	} else {
-		attrs = append(attrs, "SameSite=Lax")
+		attrs = append(attrs, "SameSite=Strict")
 	}
-	return strings.Join(attrs, "; ")
+	return strings.Join(attrs, "; "), nil
 }
 
-func (s *APIV1Service) fetchCurrentUser(ctx context.Context) (*store.User, error) {
-	userID := auth.GetUserID(ctx)
-	if userID == 0 {
+func (s *APIV1Service) GetCurrentUser(ctx context.Context) (*store.User, error) {
+	userID, ok := ctx.Value(UserIDContextKey).(int32)
+	if !ok {
 		return nil, nil
 	}
 	user, err := s.Store.GetUser(ctx, &store.FindUser{
@@ -415,6 +339,27 @@ func (s *APIV1Service) fetchCurrentUser(ctx context.Context) (*store.User, error
 		return nil, errors.Errorf("user %d not found", userID)
 	}
 	return user, nil
+}
+
+// trackUserSession creates a new session record in the user's settings.
+//
+// Session information includes:
+// - session_id: Unique UUID for this session
+// - create_time: When the session was created
+// - last_accessed_time: When the session was last used (for sliding expiration)
+// - client_info: Device details (user agent, IP, device type, OS, browser).
+func (s *APIV1Service) trackUserSession(ctx context.Context, userID int32, sessionID string) error {
+	// Extract client information from the context
+	clientInfo := s.extractClientInfo(ctx)
+
+	session := &storepb.SessionsUserSetting_Session{
+		SessionId:        sessionID,
+		CreateTime:       timestamppb.Now(),
+		LastAccessedTime: timestamppb.Now(),
+		ClientInfo:       clientInfo,
+	}
+
+	return s.Store.AddUserSession(ctx, userID, session)
 }
 
 // extractClientInfo extracts comprehensive client information from the request context.
@@ -430,8 +375,8 @@ func (s *APIV1Service) fetchCurrentUser(ctx context.Context) (*store.User, error
 // - See all active sessions with device details
 // - Identify suspicious login attempts
 // - Revoke specific sessions from unknown devices.
-func (s *APIV1Service) extractClientInfo(ctx context.Context) *storepb.RefreshTokensUserSetting_ClientInfo {
-	clientInfo := &storepb.RefreshTokensUserSetting_ClientInfo{}
+func (s *APIV1Service) extractClientInfo(ctx context.Context) *storepb.SessionsUserSetting_ClientInfo {
+	clientInfo := &storepb.SessionsUserSetting_ClientInfo{}
 
 	// Extract user agent from metadata if available
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
@@ -463,7 +408,7 @@ func (s *APIV1Service) extractClientInfo(ctx context.Context) *storepb.RefreshTo
 //
 // Note: This is a simplified parser. For production use with high accuracy requirements,
 // consider using a dedicated user agent parsing library.
-func (*APIV1Service) parseUserAgent(userAgent string, clientInfo *storepb.RefreshTokensUserSetting_ClientInfo) {
+func (*APIV1Service) parseUserAgent(userAgent string, clientInfo *storepb.SessionsUserSetting_ClientInfo) {
 	if userAgent == "" {
 		return
 	}

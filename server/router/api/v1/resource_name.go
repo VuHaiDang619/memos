@@ -105,19 +105,18 @@ func ExtractAttachmentUIDFromName(name string) (string, error) {
 	return id, nil
 }
 
-// ExtractMemoReactionIDFromName returns the memo UID and reaction ID from a resource name.
-// e.g., "memos/abc/reactions/123" -> ("abc", 123).
-func ExtractMemoReactionIDFromName(name string) (string, int32, error) {
-	tokens, err := GetNameParentTokens(name, MemoNamePrefix, ReactionNamePrefix)
+// ExtractReactionIDFromName returns the reaction ID from a resource name.
+// e.g., "reactions/123" -> 123.
+func ExtractReactionIDFromName(name string) (int32, error) {
+	tokens, err := GetNameParentTokens(name, ReactionNamePrefix)
 	if err != nil {
-		return "", 0, err
+		return 0, err
 	}
-	memoUID := tokens[0]
-	reactionID, err := util.ConvertStringToInt32(tokens[1])
+	id, err := util.ConvertStringToInt32(tokens[0])
 	if err != nil {
-		return "", 0, errors.Errorf("invalid reaction ID %q", tokens[1])
+		return 0, errors.Errorf("invalid reaction ID %q", tokens[0])
 	}
-	return memoUID, reactionID, nil
+	return id, nil
 }
 
 // ExtractInboxIDFromName returns the inbox ID from a resource name.
